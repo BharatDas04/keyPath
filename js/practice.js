@@ -63,7 +63,7 @@ export class Practice {
   frame({ notes, onsets, instant = false }, now) {
     if (this.state === 'ready' || this.state === 'paused' || this.state === 'done') return;
     const ign = this.ignore();
-    for (const m of onsets) if (!ign.has(m)) this.lastOnset.set(m, now);
+    for (const m of onsets) if (instant || !ign.has(m)) this.lastOnset.set(m, now);
     // how many consecutive frames each note has been sounding (attack transients flicker)
     this.present ||= new Map();
     for (const m of [...this.present.keys()]) if (!notes.has(m)) this.present.delete(m);
@@ -84,7 +84,7 @@ export class Practice {
     let max = 0; for (const v of notes.values()) max = Math.max(max, v);
     const allowed = this.allowed();
     for (const [m, strength] of notes) {
-      if (allowed.has(m) || ign.has(m)) continue;
+      if (allowed.has(m) || (!instant && ign.has(m))) continue;
       if (now - (this.lastOnset.get(m) ?? -Infinity) > 400) continue; // only freshly played notes
       if (this.reported?.has(m) && this.reported.get(m) === this.lastOnset.get(m)) continue; // already flagged
       if (strength < 0.45 * max) continue;

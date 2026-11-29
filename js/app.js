@@ -199,8 +199,8 @@ function openPlay(song) {
   $('#tr-val').textContent = s.transpose > 0 ? '+' + s.transpose : s.transpose;
   $('#row-video').hidden = !song.youtubeId; $('#chk-video').checked = false; $('#video-panel').hidden = true;
   $('#btn-delete').hidden = !!song.demo;
-  $('#btn-mic').textContent = '🎤 Play along';
-  setStatus('Tap “Play along” and allow the mic, or tap the keys.');
+  $('#btn-mic').textContent = micLabel();
+  setStatus(micAvailable ? 'Tap “Play along” and allow the mic, or tap the keys.' : 'Tap “Start”, then tap the highlighted keys below.');
   build(0);
   cancelAnimationFrame(P.raf);
   P.raf = requestAnimationFrame(frameLoop);
@@ -336,10 +336,33 @@ $('#keyboard').addEventListener('pointerdown', (e) => {
   playNote(m, 0, 0.6);
 });
 
-// mic
+// mic availability: inside an embedded page (e.g. a claude.ai artifact) the browser may block
+// the microphone. Then the app runs in "tap the keys" mode.
+let micAvailable = (() => {
+  if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) return false;
+  // embedded by another site (e.g. a claude.ai artifact): no mic there, use tap mode
+  try { if (window.self !== window.top && !window.top.location.href) return false; } catch { return false; }
+  try { const pp = document.permissionsPolicy || document.featurePolicy; if (pp?.allowsFeature) return pp.allowsFeature('microphone'); } catch { /* unknown */ }
+  return true;
+})();
+const micLabel = () => (micAvailable ? '🎤 Play along' : '▶ Start');
+function applyMicAvailability() {
+  $$('.src-opt')[0].hidden = !micAvailable;
+  if (!P.listening) $('#btn-mic').textContent = micLabel();
+  $('.lvl').hidden = !micAvailable;
+}
+function startTapMode() {
+  P.listening = true;
+  $('#btn-mic').textContent = '⏸ Pause';
+  if (P.practice.state === 'done') P.practice.reset(0);
+  P.practice.start(performance.now());
+  promptFor(P.practice.step);
+}
+
 $('#btn-mic').onclick = async () => {
   if (P.listening) { stopListening(); return; }
   stopPlayback();
+  if (!micAvailable) { startTapMode(); return; }
   try {
     const ctx = audioCtx();
     setAudioSession('play-and-record');
@@ -358,6 +381,12 @@ $('#btn-mic').onclick = async () => {
     P.practice.start(performance.now());
     promptFor(P.practice.step);
   } catch (err) {
+    if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError') && window.self !== window.top) {
+      micAvailable = false; applyMicAvailability();
+      toast("The mic isn't available in this version, so tap the keys below to play along.", 6000);
+      startTapMode();
+      return;
+    }
     toast(micErrorText(err), 6000);
   }
 };
@@ -366,8 +395,8 @@ function stopListening() {
   P.unsub?.(); P.unsub = null;
   P.listener?.stop();
   P.practice?.pause();
-  $('#btn-mic').textContent = '🎤 Play along';
-  setStatus('Paused. Tap “Play along” to continue.');
+  $('#btn-mic').textContent = micLabel();
+  setStatus(`Paused. Tap “${micAvailable ? 'Play along' : 'Start'}” to continue.`);
   setAudioSession('playback');
 }
 
@@ -523,6 +552,7 @@ function stopEverything() {
 
 // ---------------- boot ----------------
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+applyMicAvailability();
 route();
 
 // exposed for automated tests

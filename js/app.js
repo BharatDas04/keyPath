@@ -1,0 +1,529 @@
+import { allSongs, getSong, upsertSong, deleteSong } from './songs.js';
+import { arrange, chordName, QUAL } from './arrange.js';
+import { createScore, drawClefs, SCORE_HEIGHT, spell } from './score.js';
+import { Listener } from './listen.js';
+import { Practice } from './practice.js';
+import { audioCtx, playNote, decodeToMono, setAudioSession, soundingNotes } from './audio.js';
+import { SR } from './transcribe.js';
+import { midiName } from './dsp.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const KEYS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+function toast(msg, ms = 3200) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+
+// ---------------- routing ----------------
+function route() {
+  const h = location.hash || '#/';
+  stopEverything();
+  $$('.view').forEach((v) => (v.hidden = true));
+  if (h.startsWith('#/play/')) { const id = decodeURIComponent(h.slice(7)); const song = getSong(id); if (song) { $('#view-play').hidden = false; openPlay(song); return; } }
+  if (h === '#/add') { $('#view-add').hidden = false; openAdd(); return; }
+  $('#view-library').hidden = false; renderLibrary();
+}
+window.addEventListener('hashchange', route);
+document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) location.hash = go.dataset.go; });
+
+// ---------------- library ----------------
+function songRow(s) {
+  const li = document.createElement('li');
+  li.className = 'song-item';
+  const thumb = s.youtubeId ? `style="background-image:url(https://i.ytimg.com/vi/${s.youtubeId}/mqdefault.jpg)"` : '';
+  const key = s.sheet.key ? `${KEYS[s.sheet.key.tonic]}${s.sheet.key.mode === 'minor' ? ' minor' : ' major'}` : '';
+  li.innerHTML = `<div class="thumb" ${thumb}>${s.youtubeId ? '' : '🎹'}</div><div class="meta"><b></b><small>${s.sheet.bpm} BPM · ${key}${s.demo ? '' : ' · from you'}</small></div><span class="go">›</span>`;
+  li.querySelector('b').textContent = s.title;
+  li.onclick = () => (location.hash = '#/play/' + encodeURIComponent(s.id));
+  return li;
+}
+function renderLibrary() {
+  const songs = allSongs();
+  const mine = songs.filter((s) => !s.demo), demos = songs.filter((s) => s.demo);
+  $('#my-songs').replaceChildren(...mine.map(songRow));
+  $('#demo-songs').replaceChildren(...demos.map(songRow));
+  $('#my-empty').hidden = mine.length > 0;
+  $('#install-hint').hidden = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+}
+
+// ---------------- add a song ----------------
+export function parseYouTubeId(url) {
+  if (!url) return null;
+  const s = url.trim();
+  if (/^[\w-]{11}$/.test(s)) return s;
+  try {
+    const u = new URL(s);
+    if (u.hostname.endsWith('youtu.be')) return u.pathname.slice(1, 12) || null;
+    if (u.hostname.includes('youtube')) {
+      if (u.searchParams.get('v')) return u.searchParams.get('v').slice(0, 11);
+      const m = /\/(embed|shorts|live|v)\/([\w-]{11})/.exec(u.pathname);
+      if (m) return m[2];
+    }
+  } catch { /* not a URL */ }
+  return null;
+}
+
+const add = { ytId: null, recorder: null, chunks: [], recStart: 0, timer: null, stream: null, meterRaf: 0 };
+
+function openAdd() {
+  $('#analyse-card').hidden = true;
+  $('#rec-start').disabled = false; $('#rec-stop').disabled = true; $('#rec-time').textContent = '0:00';
+}
+
+async function loadYouTube() {
+  const id = parseYouTubeId($('#yt-url').value);
+  if (!id) { toast("That doesn't look like a YouTube link."); return; }
+  add.ytId = id;
+  const box = $('#yt-frame');
+  box.hidden = false;
+  box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${id}?playsinline=1&rel=0" title="YouTube video" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`);
+    if (r.ok) { const j = await r.json(); if (j.title && !$('#song-title').value) $('#song-title').value = j.title; }
+  } catch { /* title lookup is optional */ }
+}
+$('#yt-load').onclick = loadYouTube;
+$('#yt-url').addEventListener('change', loadYouTube);
+
+$('#rec-start').onclick = async () => {
+  try {
+    const ctx = audioCtx();
+    setAudioSession('play-and-record');
+    add.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((m) => window.MediaRecorder?.isTypeSupported?.(m));
+    add.recorder = new MediaRecorder(add.stream, mime ? { mimeType: mime } : undefined);
+    add.chunks = [];
+    add.recorder.ondataavailable = (e) => e.data.size && add.chunks.push(e.data);
+    add.recorder.onstop = async () => {
+      add.stream.getTracks().forEach((t) => t.stop());
+      cancelAnimationFrame(add.meterRaf);
+      const blob = new Blob(add.chunks, { type: add.recorder.mimeType || 'audio/mp4' });
+      analyse(await blob.arrayBuffer());
+    };
+    add.recorder.start(1000);
+    add.recStart = Date.now();
+    $('#rec-start').disabled = true; $('#rec-stop').disabled = false;
+    add.timer = setInterval(() => {
+      const s = Math.floor((Date.now() - add.recStart) / 1000);
+      $('#rec-time').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (s >= 600) $('#rec-stop').click();
+    }, 250);
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    ctx.createMediaStreamSource(add.stream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    const loop = () => { an.getFloatTimeDomainData(buf); let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v)); $('#rec-meter').style.width = Math.min(100, p * 140) + '%'; add.meterRaf = requestAnimationFrame(loop); };
+    loop();
+    toast('Listening. Play the song now, then tap Stop when it ends.');
+  } catch (err) {
+    toast(micErrorText(err), 6000);
+  }
+};
+$('#rec-stop').onclick = () => {
+  clearInterval(add.timer);
+  $('#rec-stop').disabled = true;
+  if (add.recorder?.state === 'recording') add.recorder.stop();
+};
+$('#file-in').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (!$('#song-title').value) $('#song-title').value = f.name.replace(/\.[^.]+$/, '');
+  analyse(await f.arrayBuffer());
+  e.target.value = '';
+};
+
+function micErrorText(err) {
+  if (!window.isSecureContext) return 'The microphone only works when the app is opened over https.';
+  if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) return 'Microphone access was blocked. On iPhone/iPad: Settings › Safari › Microphone › Allow, then try again.';
+  if (err && err.name === 'NotFoundError') return 'No microphone was found.';
+  return 'Could not start the microphone: ' + (err?.message || err);
+}
+
+async function analyse(arrayBuffer) {
+  const card = $('#analyse-card');
+  card.hidden = false; card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const setP = (p, label) => { $('#an-bar').style.width = Math.round(p * 100) + '%'; if (label) $('#an-label').textContent = label + '…'; };
+  setP(0.01, 'Opening the audio');
+  let samples;
+  try {
+    ({ samples } = await decodeToMono(arrayBuffer, SR));
+  } catch {
+    setP(0, "Couldn't read that audio");
+    toast("I couldn't read that file. Try an MP3, M4A or WAV.", 5000);
+    return;
+  }
+  if (samples.length < SR * 5) { setP(0, 'That was too short'); toast('I need at least 5 seconds of music.'); return; }
+  const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === 'progress') setP(m.p, m.label);
+    else if (m.type === 'error') { setP(0, 'Something went wrong'); toast(m.message, 6000); worker.terminate(); }
+    else if (m.type === 'done') {
+      worker.terminate();
+      const song = {
+        id: 's' + Date.now().toString(36),
+        title: $('#song-title').value.trim() || 'Untitled song',
+        youtubeId: add.ytId,
+        created: Date.now(),
+        sheet: m.sheet,
+        settings: { difficulty: 'normal', hands: 'R', mode: 'wait', speed: 0.75, transpose: 0, names: true, lenient: true },
+      };
+      if (!m.sheet.melody.length && !m.sheet.chords.length) { setP(0, 'I could not find any notes'); toast("I couldn't hear any clear notes in that audio.", 5000); return; }
+      if (!upsertSong(song)) toast('Storage is full, so this song was not saved.');
+      location.hash = '#/play/' + encodeURIComponent(song.id);
+    }
+  };
+  worker.postMessage({ samples }, [samples.buffer]);
+}
+
+// ---------------- play ----------------
+const P = {
+  song: null, arr: null, score: null, scale: 1, practice: null, listener: null,
+  cursor: 0, shown: 0, raf: 0, listening: false, playback: null, selected: null, keyEls: new Map(),
+};
+
+function settings() { return P.song.settings ||= { difficulty: 'normal', hands: 'R', mode: 'wait', speed: 1, transpose: 0, names: true, lenient: true }; }
+function persist() { if (!P.song.demo) upsertSong(P.song); }
+
+function setSeg(sel, v) { $$(sel + ' button').forEach((b) => b.classList.toggle('on', b.dataset.v === v)); }
+
+function openPlay(song) {
+  P.song = structuredClone(song);
+  const s = settings();
+  $('#play-title').textContent = song.title;
+  $('#play-meta').textContent = `${song.sheet.bpm} BPM · ${KEYS[(song.sheet.key?.tonic ?? 0)]}${song.sheet.key?.mode === 'minor' ? 'm' : ''}${song.demo ? '' : ' · auto-transcribed, may need fixes'}`;
+  setSeg('#seg-hands', s.hands); setSeg('#seg-mode', s.mode); setSeg('#seg-diff', s.difficulty);
+  $('#sel-speed').value = String(s.speed);
+  $('#chk-names').checked = s.names; $('#chk-octave').checked = s.lenient; $('#chk-edit').checked = false;
+  $('#tr-val').textContent = s.transpose > 0 ? '+' + s.transpose : s.transpose;
+  $('#row-video').hidden = !song.youtubeId; $('#chk-video').checked = false; $('#video-panel').hidden = true;
+  $('#btn-delete').hidden = !!song.demo;
+  $('#btn-mic').textContent = '🎤 Play along';
+  setStatus('Tap “Play along” and allow the mic, or tap the keys.');
+  build(0);
+  cancelAnimationFrame(P.raf);
+  P.raf = requestAnimationFrame(frameLoop);
+}
+
+function build(fromBeat = 0) {
+  const s = settings();
+  P.arr = arrange(P.song.sheet, { difficulty: s.difficulty, transpose: s.transpose });
+  const flats = P.song.sheet.flats;
+  P.score = createScore($('#score'), P.arr, { flats, ppb: 64 });
+  drawClefs($('#clefs'));
+  $('#score').classList.toggle('names', s.names);
+  $('#score').classList.toggle('editing', $('#chk-edit').checked);
+  layout();
+  buildKeyboard();
+  P.practice = new Practice(P.arr, { hands: s.hands, mode: s.mode, bpm: P.song.sheet.bpm, speed: s.speed, lenientOctave: s.lenient, ignore: soundingNotes });
+  P.practice.reset(fromBeat);
+  P.practice
+    .on('step', (i, st) => { markSteps(); promptFor(st); })
+    .on('hit', () => { flashStatus('good'); })
+    .on('wrong', (m, st) => {
+      setStatus(`Not quite: that was ${midiName(m, flats)}. Play ${names(st.midi)}.`, 'wrong');
+      const ph = $('#playhead'); ph.classList.remove('wrong'); void ph.offsetWidth; ph.classList.add('wrong');
+      flashKey(m, 'wrong');
+    })
+    .on('waiting', (i, st) => { markSteps(); setStatus(`Stopped. Play ${names(st.midi)} to keep going.`, 'wrong'); })
+    .on('done', (stats) => {
+      const mins = Math.floor(stats.seconds / 60), secs = Math.round(stats.seconds % 60);
+      $('#done-stats').textContent = `${stats.hits} notes played, ${stats.mistakes} wrong ${stats.mistakes === 1 ? 'note' : 'notes'}, ${mins}:${String(secs).padStart(2, '0')}.`;
+      $('#done-sheet').hidden = false;
+    });
+  P.cursor = P.practice.cursor; P.shown = P.cursor;
+  markSteps();
+  if (P.listening) P.practice.start(performance.now());
+}
+
+function names(midis) { return midis.slice().sort((a, b) => b - a).map((m) => midiName(m, P.song.sheet.flats)).join(' + '); }
+
+function layout() {
+  const wrap = $('#score-wrap');
+  const h = wrap.clientHeight || 260;
+  P.scale = Math.max(0.6, Math.min(1.6, h / SCORE_HEIGHT));
+  const svg = $('#score');
+  svg.style.height = SCORE_HEIGHT * P.scale + 'px';
+  svg.style.width = P.score.width * P.scale + 'px';
+  const clefs = $('#clefs');
+  clefs.style.height = SCORE_HEIGHT * P.scale + 'px'; clefs.style.width = 70 * P.scale + 'px';
+  const top = (h - SCORE_HEIGHT * P.scale) / 2;
+  $('#scroller').style.top = top + 'px'; clefs.style.top = top + 'px';
+  P.playX = Math.max(90 * P.scale, Math.min(wrap.clientWidth * 0.3, 260));
+  $('#playhead').style.left = P.playX + 'px';
+}
+window.addEventListener('resize', () => { if (P.score && !$('#view-play').hidden) { layout(); buildKeyboard(); } });
+
+function markSteps() {
+  const pr = P.practice;
+  const cur = pr.step?.start;
+  const checked = new Set(pr.steps.map((s) => s.start));
+  for (const [start, els] of P.score.byStart) {
+    for (const g of els) {
+      const hand = g.classList.contains('hand-R') ? 'R' : 'L';
+      const inPlay = pr.hands === 'both' || pr.hands === hand;
+      g.classList.toggle('dim', !inPlay);
+      g.classList.toggle('active', inPlay && start === cur && checked.has(start));
+      g.classList.toggle('done', inPlay && cur !== undefined && start < cur);
+    }
+  }
+  highlightKeys(pr.step);
+}
+
+function promptFor(st) {
+  if (!st) return;
+  if (!P.listening) return;
+  const pr = P.practice;
+  if (pr.mode === 'tempo' && pr.cursor < st.start - 0.5) setStatus(`Get ready… first note ${names(st.midi)}`);
+  else setStatus(`Play ${names(st.midi)}`);
+}
+
+function setStatus(text, kind = '') {
+  $('#status-text').textContent = text;
+  const s = $('#status'); s.classList.toggle('wrong', kind === 'wrong'); s.classList.toggle('good', kind === 'good');
+}
+function flashStatus(kind) {
+  const s = $('#status'); s.classList.remove('wrong'); s.classList.add(kind);
+  clearTimeout(flashStatus.t); flashStatus.t = setTimeout(() => s.classList.remove(kind), 250);
+}
+
+// keyboard
+function buildKeyboard() {
+  const kb = $('#keyboard');
+  kb.innerHTML = ''; P.keyEls.clear();
+  const all = P.arr.notes.flatMap((n) => n.midi);
+  let lo = Math.min(...all, 48), hi = Math.max(...all, 72);
+  const wide = kb.clientWidth > 700;
+  lo = Math.min(lo, wide ? 36 : 48); hi = Math.max(hi, wide ? 84 : 72);
+  while (KEYS[lo % 12] !== 'C' && KEYS[lo % 12] !== 'F') lo--;
+  while (KEYS[hi % 12] !== 'B' && KEYS[hi % 12] !== 'E') hi++;
+  const whites = [];
+  for (let m = lo; m <= hi; m++) if (!KEYS[m % 12].includes('#')) whites.push(m);
+  const w = 100 / whites.length;
+  let wi = 0;
+  for (let m = lo; m <= hi; m++) {
+    const black = KEYS[m % 12].includes('#');
+    const k = document.createElement('div');
+    k.className = 'key ' + (black ? 'black' : 'white');
+    if (black) { k.style.left = `calc(${wi * w}% - ${w * 0.3}%)`; k.style.width = w * 0.6 + '%'; }
+    else { k.style.left = wi * w + '%'; k.style.width = w + '%'; wi++; }
+    if (KEYS[m % 12] === 'C') k.innerHTML = `<span>${midiName(m)}</span>`;
+    k.dataset.m = m;
+    kb.appendChild(k); P.keyEls.set(m, k);
+  }
+  highlightKeys(P.practice?.step);
+}
+function highlightKeys(step) {
+  for (const k of P.keyEls.values()) k.classList.remove('exp-R', 'exp-L');
+  if (!step) return;
+  for (const n of step.notes) for (const m of n.midi) P.keyEls.get(m)?.classList.add('exp-' + n.hand);
+}
+function flashKey(m, cls) {
+  const k = P.keyEls.get(m) || P.keyEls.get(m + 12) || P.keyEls.get(m - 12);
+  if (!k) return;
+  k.classList.add(cls); clearTimeout(k._t); k._t = setTimeout(() => k.classList.remove(cls), 450);
+}
+$('#keyboard').addEventListener('pointerdown', (e) => {
+  const k = e.target.closest('.key'); if (!k) return;
+  e.preventDefault();
+  const m = +k.dataset.m;
+  audioCtx();
+  k.classList.add('down'); setTimeout(() => k.classList.remove('down'), 160);
+  const pr = P.practice;
+  if (pr && (pr.state === 'ready' || pr.state === 'paused')) pr.start(performance.now());
+  pr?.frame({ notes: new Map([[m, 1]]), onsets: new Set([m]), instant: true }, performance.now());
+  playNote(m, 0, 0.6);
+});
+
+// mic
+$('#btn-mic').onclick = async () => {
+  if (P.listening) { stopListening(); return; }
+  stopPlayback();
+  try {
+    const ctx = audioCtx();
+    setAudioSession('play-and-record');
+    P.listener ||= new Listener();
+    if (!P.listener.running) await P.listener.start(ctx);
+    P.unsub?.();
+    P.unsub = P.listener.on((f) => {
+      const now = performance.now();
+      P.practice.frame(f, now);
+      $('#mic-lvl').style.width = Math.min(100, Math.sqrt(f.level / (P.listener.floor || 1e-4)) * 25) + '%';
+      for (const m of f.onsets) if (P.keyEls.has(m)) flashKey(m, 'heard');
+    });
+    P.listening = true;
+    $('#btn-mic').textContent = '⏸ Pause';
+    if (P.practice.state === 'done') P.practice.reset(0);
+    P.practice.start(performance.now());
+    promptFor(P.practice.step);
+  } catch (err) {
+    toast(micErrorText(err), 6000);
+  }
+};
+function stopListening() {
+  P.listening = false;
+  P.unsub?.(); P.unsub = null;
+  P.listener?.stop();
+  P.practice?.pause();
+  $('#btn-mic').textContent = '🎤 Play along';
+  setStatus('Paused. Tap “Play along” to continue.');
+  setAudioSession('playback');
+}
+
+// playback (hear it)
+$('#btn-listen').onclick = () => {
+  if (P.playback) { stopPlayback(); return; }
+  if (P.listening) stopListening();
+  const ctx = audioCtx();
+  setAudioSession('playback');
+  const s = settings();
+  const bps = (P.song.sheet.bpm / 60) * s.speed;
+  const from = P.practice.step?.start ?? 0;
+  const t0 = ctx.currentTime + 0.15;
+  const hands = s.hands;
+  const oscs = [];
+  for (const n of P.arr.notes) {
+    if (n.start < from || n.tied) continue;
+    // include tied continuation in the sounding length
+    let dur = n.dur;
+    const cont = P.arr.notes.find((x) => x.tied && x.hand === n.hand && Math.abs(x.start - (n.start + n.dur)) < 1e-6 && x.midi[0] === n.midi[0]);
+    if (cont) dur += cont.dur;
+    const vel = hands === 'both' || hands === n.hand ? 0.8 : 0.45;
+    for (const m of n.midi) oscs.push(playNote(m, t0 + (n.start - from) / bps, (dur / bps) * 0.95, n.hand === 'L' ? vel * 0.7 : vel));
+  }
+  P.playback = { t0, from, bps, oscs };
+  $('#btn-listen').textContent = '■ Stop';
+  setStatus('Listening to the arrangement…');
+};
+function stopPlayback() {
+  if (!P.playback) return;
+  for (const o of P.playback.oscs) { try { o.stop(); } catch { /* already stopped */ } }
+  soundingNotes().clear();
+  P.playback = null;
+  $('#btn-listen').textContent = '▶ Hear it';
+}
+
+$('#btn-restart').onclick = () => { stopPlayback(); P.practice.reset(0); P.cursor = 0; markSteps(); if (P.listening) P.practice.start(performance.now()); promptFor(P.practice.step); };
+
+// segmented controls & settings
+function segHandler(sel, key, rebuild = true) {
+  $(sel).addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    settings()[key] = b.dataset.v; setSeg(sel, b.dataset.v); persist();
+    if (rebuild) build(P.practice?.step?.start ?? 0);
+  });
+}
+segHandler('#seg-hands', 'hands');
+segHandler('#seg-mode', 'mode');
+segHandler('#seg-diff', 'difficulty');
+$('#sel-speed').onchange = (e) => { settings().speed = parseFloat(e.target.value); persist(); build(P.practice.step?.start ?? 0); };
+$('#open-settings').onclick = () => ($('#settings').hidden = false);
+$('#close-settings').onclick = () => ($('#settings').hidden = true);
+$('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') e.currentTarget.hidden = true; });
+$('#chk-names').onchange = (e) => { settings().names = e.target.checked; persist(); $('#score').classList.toggle('names', e.target.checked); };
+$('#chk-octave').onchange = (e) => { settings().lenient = e.target.checked; persist(); P.practice.lenientOctave = e.target.checked; };
+$('#chk-edit').onchange = (e) => { $('#score').classList.toggle('editing', e.target.checked); if (!e.target.checked) closeEdit(); else { $('#settings').hidden = true; toast('Tap any note or chord to fix it.'); } };
+$('#chk-video').onchange = (e) => {
+  const vp = $('#video-panel');
+  vp.hidden = !e.target.checked;
+  vp.innerHTML = e.target.checked ? `<iframe src="https://www.youtube-nocookie.com/embed/${P.song.youtubeId}?playsinline=1&rel=0" title="YouTube video" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>` : '';
+};
+const transpose = (d) => { const s = settings(); s.transpose = Math.max(-12, Math.min(12, s.transpose + d)); $('#tr-val').textContent = s.transpose > 0 ? '+' + s.transpose : s.transpose; persist(); build(P.practice.step?.start ?? 0); };
+$('#tr-up').onclick = () => transpose(1);
+$('#tr-down').onclick = () => transpose(-1);
+$('#btn-delete').onclick = () => {
+  const b = $('#btn-delete');
+  if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { b.dataset.confirm = ''; b.textContent = 'Delete song'; }, 3000); return; }
+  deleteSong(P.song.id); $('#settings').hidden = true; location.hash = '#/';
+};
+$('#done-close').onclick = () => ($('#done-sheet').hidden = true);
+$('#done-again').onclick = () => { $('#done-sheet').hidden = true; P.practice.reset(0); markSteps(); if (P.listening) P.practice.start(performance.now()); };
+
+// editing
+$('#score').addEventListener('click', (e) => {
+  if (!$('#chk-edit').checked) return;
+  const g = e.target.closest('.note'); if (!g) return;
+  const start = parseFloat(g.dataset.start);
+  const hand = g.classList.contains('hand-R') ? 'R' : 'L';
+  const n = P.arr.notes.find((x) => x.start === start && x.hand === hand);
+  if (!n) return;
+  // demos become a personal copy the first time they're edited
+  if (P.song.demo) { P.song = { ...P.song, id: 's' + Date.now().toString(36), demo: false, title: P.song.title + ' (my version)' }; $('#play-title').textContent = P.song.title; $('#btn-delete').hidden = false; }
+  P.selected = { hand, src: n.src, start };
+  showEdit();
+});
+function showEdit() {
+  const sel = P.selected; const bar = $('#edit-bar'); bar.hidden = false;
+  $$('.score .note.sel').forEach((x) => x.classList.remove('sel'));
+  (P.score.byStart.get(sel.start) || []).filter((g) => g.classList.contains('hand-' + sel.hand)).forEach((g) => g.classList.add('sel'));
+  const isMel = sel.hand === 'R';
+  $$('#edit-bar [data-edit="up"], #edit-bar [data-edit="down"]').forEach((b) => (b.hidden = !isMel));
+  const cs = $('#edit-chord'); cs.hidden = isMel;
+  if (isMel) {
+    const m = P.song.sheet.melody[sel.src];
+    $('#edit-what').textContent = m ? midiName(m.midi + settings().transpose, P.song.sheet.flats) : '';
+  } else {
+    const c = P.song.sheet.chords[sel.src];
+    $('#edit-what').textContent = 'Chord';
+    const opts = [];
+    for (let r = 0; r < 12; r++) for (const q of ['maj', 'min', '7', 'm7', 'maj7', 'sus4', 'dim']) opts.push(`<option value="${r}|${q}">${chordName({ root: r, quality: q }, P.song.sheet.flats)}</option>`);
+    cs.innerHTML = opts.join('');
+    cs.value = `${c.root}|${c.quality}`;
+  }
+}
+function closeEdit() { P.selected = null; $('#edit-bar').hidden = true; $$('.score .note.sel').forEach((x) => x.classList.remove('sel')); }
+$('#edit-chord').onchange = (e) => {
+  const [r, q] = e.target.value.split('|');
+  const c = P.song.sheet.chords[P.selected.src]; c.root = +r; c.quality = q;
+  persist(); const keep = P.selected; build(P.practice.step?.start ?? 0); P.selected = keep; showEdit();
+};
+$('#edit-bar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-edit]'); if (!b) return;
+  const act = b.dataset.edit;
+  if (act === 'close') { closeEdit(); return; }
+  const sel = P.selected; if (!sel) return;
+  const sh = P.song.sheet;
+  if (act === 'del') {
+    if (sel.hand === 'R') sh.melody.splice(sel.src, 1); else sh.chords.splice(sel.src, 1);
+    persist(); closeEdit(); build(P.practice.step?.start ?? 0); return;
+  }
+  if (sel.hand === 'R') {
+    const m = sh.melody[sel.src]; m.midi += act === 'up' ? 1 : -1;
+    playNote(m.midi + settings().transpose, 0, 0.4);
+  }
+  persist(); const keep = sel; build(P.practice.step?.start ?? 0); P.selected = keep; showEdit();
+});
+
+// animation
+function frameLoop(now) {
+  P.raf = requestAnimationFrame(frameLoop);
+  if (!P.practice || $('#view-play').hidden) return;
+  const pr = P.practice;
+  pr.tick(now);
+  let target = pr.cursor;
+  if (P.playback) {
+    const ctx = audioCtx();
+    target = P.playback.from + Math.max(0, ctx.currentTime - P.playback.t0) * P.playback.bps;
+    if (target > P.arr.bars * P.arr.beatsPerBar + 1) stopPlayback();
+  }
+  if (pr.mode === 'tempo' && pr.state === 'running') P.shown = target;
+  else P.shown += (target - P.shown) * 0.2;
+  const x = P.score.xOf(P.shown) * P.scale;
+  $('#scroller').style.transform = `translate3d(${(P.playX - x).toFixed(1)}px,0,0)`;
+}
+
+function stopEverything() {
+  stopPlayback();
+  if (P.listening) stopListening();
+  closeEdit();
+  $('#settings').hidden = true; $('#done-sheet').hidden = true;
+  if (add.recorder?.state === 'recording') { clearInterval(add.timer); add.recorder.onstop = null; add.recorder.stop(); add.stream?.getTracks().forEach((t) => t.stop()); }
+}
+
+// ---------------- boot ----------------
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+route();
+
+// exposed for automated tests
+window.__keypath = { P, getSong, spell, QUAL };

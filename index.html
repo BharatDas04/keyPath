@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>KeyPath</title>
+  <meta name="description" content="Turn songs into two-hand piano sheet music and play along with live note checking.">
+  <meta name="theme-color" content="#1d2330">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="KeyPath">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Library -->
+    <section id="view-library" class="view">
+      <header class="lib-head">
+        <div class="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><use href="#logo"/></svg><div><h1>KeyPath</h1><p>Any song, both hands, at your pace.</p></div></div>
+      </header>
+      <button class="add-card" data-go="#/add">
+        <span class="plus">+</span>
+        <span><strong>Add a song</strong><small>Paste a YouTube link and I'll write it out for piano</small></span>
+      </button>
+      <h2 class="sec">Your songs</h2>
+      <ul id="my-songs" class="song-list"></ul>
+      <p id="my-empty" class="empty">Songs you add will show up here.</p>
+      <h2 class="sec">Practice pieces</h2>
+      <ul id="demo-songs" class="song-list"></ul>
+      <p class="install-hint" id="install-hint">To install on iPhone or iPad: open in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>.</p>
+    </section>
+
+    <!-- Add a song -->
+    <section id="view-add" class="view" hidden>
+      <header class="bar"><button class="icon-btn" data-go="#/" aria-label="Back">‹</button><h2>Add a song</h2><span></span></header>
+      <div class="add-body">
+        <div class="step-card">
+          <div class="step-n">1</div>
+          <div class="step-main">
+            <label for="yt-url">YouTube link</label>
+            <div class="row"><input id="yt-url" type="url" inputmode="url" placeholder="https://youtu.be/…" autocomplete="off"><button id="yt-load" class="btn">Load</button></div>
+            <div id="yt-frame" class="yt-frame" hidden></div>
+            <label for="song-title">Song name</label>
+            <input id="song-title" type="text" placeholder="e.g. My favourite song">
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-n">2</div>
+          <div class="step-main">
+            <p class="label">Let me hear the song</p>
+            <p class="note">YouTube doesn't allow apps to download its audio, so I listen to it instead. Pick one:</p>
+            <div class="src-opts">
+              <div class="src-opt">
+                <h3>🎧 Listen while it plays</h3>
+                <p>Play the video out loud, ideally on another device or speaker held near this one, and I'll record it through the mic. A quiet room gives the best result.</p>
+                <div class="row"><button id="rec-start" class="btn primary">Start listening</button><button id="rec-stop" class="btn" disabled>Stop</button><span id="rec-time" class="mono">0:00</span></div>
+                <div class="meter"><div id="rec-meter"></div></div>
+              </div>
+              <div class="src-opt">
+                <h3>📁 Use an audio file</h3>
+                <p>Any MP3, M4A, WAV or video file of the song from your Files app.</p>
+                <label class="btn file-btn">Choose file<input id="file-in" type="file" accept="audio/*,video/*,.mp3,.m4a,.wav,.aac,.mp4"></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="step-card" id="analyse-card" hidden>
+          <div class="step-n">3</div>
+          <div class="step-main">
+            <p class="label" id="an-label">Writing it out…</p>
+            <div class="progress"><div id="an-bar"></div></div>
+            <p class="note" id="an-note">This takes about 10 to 30 seconds for a 3 minute song.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Play -->
+    <section id="view-play" class="view play" hidden>
+      <header class="bar">
+        <button class="icon-btn" data-go="#/" aria-label="Back">‹</button>
+        <div class="title-wrap"><h2 id="play-title">Song</h2><small id="play-meta"></small></div>
+        <button class="icon-btn" id="open-settings" aria-label="Settings">⚙︎</button>
+      </header>
+      <div class="controls">
+        <button id="btn-mic" class="btn primary">🎤 Play along</button>
+        <button id="btn-listen" class="btn">▶ Hear it</button>
+        <button id="btn-restart" class="btn" aria-label="Back to start">⏮</button>
+        <div class="seg" id="seg-hands" role="group" aria-label="Hands">
+          <button data-v="R">Right</button><button data-v="L">Left</button><button data-v="both">Both</button>
+        </div>
+        <div class="seg" id="seg-mode" role="group" aria-label="Mode">
+          <button data-v="wait" title="The music waits for you">Wait</button><button data-v="tempo" title="Keeps the beat, stops on mistakes">Tempo</button>
+        </div>
+        <select id="sel-speed" aria-label="Speed"><option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option><option value="1.25">125%</option></select>
+      </div>
+      <div class="status" id="status"><span id="status-text">Tap “Play along” and allow the microphone.</span><span class="lvl"><i id="mic-lvl"></i></span></div>
+      <div class="score-wrap" id="score-wrap">
+        <svg id="clefs" class="clefs"></svg>
+        <div class="scroller" id="scroller"><svg id="score" class="score"></svg></div>
+        <div class="playhead" id="playhead"></div>
+        <div class="edit-bar" id="edit-bar" hidden>
+          <span id="edit-what"></span>
+          <button data-edit="up">▲</button><button data-edit="down">▼</button>
+          <select id="edit-chord" hidden></select>
+          <button data-edit="del">Delete</button><button data-edit="close">Done</button>
+        </div>
+      </div>
+      <div class="keyboard" id="keyboard"></div>
+      <div class="video-panel" id="video-panel" hidden></div>
+
+      <div class="sheet-backdrop" id="settings" hidden>
+        <div class="sheet">
+          <h3>Settings</h3>
+          <div class="set-row"><span>Left hand</span><div class="seg" id="seg-diff"><button data-v="easy">Single notes</button><button data-v="normal">Chords</button><button data-v="hard">Bass + chord</button></div></div>
+          <div class="set-row"><span>Transpose</span><div class="row"><button class="btn small" id="tr-down">−</button><span id="tr-val" class="mono">0</span><button class="btn small" id="tr-up">+</button></div></div>
+          <label class="set-row"><span>Letter names on notes</span><input type="checkbox" id="chk-names" checked></label>
+          <label class="set-row"><span>Accept the right note in any octave</span><input type="checkbox" id="chk-octave" checked></label>
+          <label class="set-row"><span>Fix notes (tap a note to change it)</span><input type="checkbox" id="chk-edit"></label>
+          <label class="set-row" id="row-video"><span>Show the YouTube video</span><input type="checkbox" id="chk-video"></label>
+          <div class="set-row"><button class="btn danger" id="btn-delete">Delete song</button><button class="btn primary" id="close-settings">Done</button></div>
+        </div>
+      </div>
+      <div class="sheet-backdrop" id="done-sheet" hidden>
+        <div class="sheet center">
+          <h3>🎉 You made it to the end!</h3>
+          <p id="done-stats"></p>
+          <div class="row center"><button class="btn" id="done-close">Close</button><button class="btn primary" id="done-again">Play again</button></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+  <svg width="0" height="0" style="position:absolute">
+    <symbol id="logo" viewBox="0 0 64 64">
+      <rect x="4" y="4" width="56" height="56" rx="14" fill="#1d2330"/>
+      <rect x="12" y="26" width="9" height="26" rx="2" fill="#f7f3ea"/><rect x="23" y="26" width="9" height="26" rx="2" fill="#f7f3ea"/><rect x="34" y="26" width="9" height="26" rx="2" fill="#f7f3ea"/><rect x="45" y="26" width="7" height="26" rx="2" fill="#f7f3ea"/>
+      <rect x="19" y="26" width="6" height="15" rx="1.5" fill="#1d2330"/><rect x="30" y="26" width="6" height="15" rx="1.5" fill="#1d2330"/>
+      <path d="M14 18 Q24 8 34 16 T52 12" stroke="#f2a541" stroke-width="4" fill="none" stroke-linecap="round"/>
+      <circle cx="52" cy="12" r="4" fill="#f2a541"/>
+    </symbol>
+  </svg>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

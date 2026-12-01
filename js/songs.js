@@ -67,10 +67,14 @@ export const DEMOS = [
 ];
 
 const KEY = 'keypath.songs.v1';
+// In-memory copy so the app still works (for this visit) where storage is blocked.
+let memory = null;
 export function loadLibrary() {
-  try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; }
+  try { const v = localStorage.getItem(KEY); if (v !== null) return JSON.parse(v); } catch { /* storage blocked */ }
+  return memory ? structuredClone(memory) : [];
 }
 export function saveLibrary(list) {
+  memory = structuredClone(list);
   try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { return false; }
 }
 export function allSongs() { return [...loadLibrary(), ...DEMOS]; }

@@ -4,7 +4,7 @@ import { createScore, drawClefs, SCORE_HEIGHT, spell } from './score.js';
 import { Listener } from './listen.js';
 import { Practice } from './practice.js';
 import { audioCtx, playNote, decodeToMono, setAudioSession, soundingNotes } from './audio.js';
-import { SR } from './transcribe.js';
+import { SR, transcribe } from './transcribe.js';
 import { midiName } from './dsp.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -154,27 +154,51 @@ async function analyse(arrayBuffer) {
     return;
   }
   if (samples.length < SR * 5) { setP(0, 'That was too short'); toast('I need at least 5 seconds of music.'); return; }
-  const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-  worker.onmessage = (e) => {
-    const m = e.data;
-    if (m.type === 'progress') setP(m.p, m.label);
-    else if (m.type === 'error') { setP(0, 'Something went wrong'); toast(m.message, 6000); worker.terminate(); }
-    else if (m.type === 'done') {
-      worker.terminate();
-      const song = {
-        id: 's' + Date.now().toString(36),
-        title: $('#song-title').value.trim() || 'Untitled song',
-        youtubeId: add.ytId,
-        created: Date.now(),
-        sheet: m.sheet,
-        settings: { difficulty: 'normal', hands: 'R', mode: 'wait', speed: 0.75, transpose: 0, names: true, lenient: true },
-      };
-      if (!m.sheet.melody.length && !m.sheet.chords.length) { setP(0, 'I could not find any notes'); toast("I couldn't hear any clear notes in that audio.", 5000); return; }
-      if (!upsertSong(song)) toast('Storage is full, so this song was not saved.');
-      location.hash = '#/play/' + encodeURIComponent(song.id);
-    }
+  let sheet;
+  try {
+    sheet = await runTranscription(samples, setP);
+  } catch (err) {
+    setP(0, 'Something went wrong'); toast(String(err?.message || err), 6000); return;
+  }
+  if (!sheet.melody.length && !sheet.chords.length) { setP(0, 'I could not find any notes'); toast("I couldn't hear any clear notes in that audio.", 5000); return; }
+  const song = {
+    id: 's' + Date.now().toString(36),
+    title: $('#song-title').value.trim() || 'Untitled song',
+    youtubeId: add.ytId,
+    created: Date.now(),
+    sheet,
+    settings: { difficulty: 'normal', hands: 'R', mode: 'wait', speed: 0.75, transpose: 0, names: true, lenient: true },
   };
-  worker.postMessage({ samples }, [samples.buffer]);
+  if (!upsertSong(song)) toast("This song can't be saved here, so it will be gone when you close the page.", 5000);
+  location.hash = '#/play/' + encodeURIComponent(song.id);
+}
+
+// Runs the transcriber in a worker when the page allows it, otherwise on the main thread.
+function makeWorker() {
+  // single-file build: the worker source is inlined in the page
+  const src = document.getElementById('kp-worker-src')?.textContent;
+  if (src) return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  return new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+}
+function runTranscription(samples, setP) {
+  return new Promise((resolve, reject) => {
+    let worker;
+    const fallback = () => {
+      setP(0.02, 'Analysing');
+      // let the progress bar paint before the heavy work starts
+      setTimeout(() => { try { resolve(transcribe(samples, { onProgress: () => {} })); } catch (e) { reject(e); } }, 50);
+    };
+    try { worker = makeWorker(); } catch { fallback(); return; }
+    const copy = samples.slice();
+    worker.onerror = (e) => { e.preventDefault?.(); worker.terminate(); fallback(); };
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'progress') setP(m.p, m.label);
+      else if (m.type === 'error') { worker.terminate(); reject(new Error(m.message)); }
+      else if (m.type === 'done') { worker.terminate(); resolve(m.sheet); }
+    };
+    worker.postMessage({ samples: copy }, [copy.buffer]);
+  });
 }
 
 // ---------------- play ----------------
@@ -551,7 +575,7 @@ function stopEverything() {
 }
 
 // ---------------- boot ----------------
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:' && window.self === window.top && !document.getElementById('kp-worker-src')) navigator.serviceWorker.register('sw.js').catch(() => {});
 applyMicAvailability();
 route();
 

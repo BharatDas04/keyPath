@@ -1,0 +1,10 @@
+# torch is installed separately by Setup.bat (CUDA build if you have an NVIDIA card, CPU build otherwise)
+transformers==4.46.3
+librosa==0.10.2.post1
+resampy==0.4.3
+pretty_midi==0.2.10
+scipy
+numpy<2.1
+soundfile
+imageio-ffmpeg==0.5.1
+yt-dlp

@@ -33,14 +33,15 @@ function el(tag, attrs = {}, parent) {
 }
 const glyph = (name, x, y, parent, cls = 'glyph') => el('path', { d: GLYPHS[name], transform: `translate(${x.toFixed(1)},${y.toFixed(1)})`, class: cls }, parent);
 
-const NOTE_VALUES = [4, 3, 2, 1.5, 1, 0.5];
-const REST_VALUES = [4, 2, 1, 0.5];
+const NOTE_VALUES = [4, 3, 2, 1.5, 1, 0.75, 0.5, 0.25];
+const REST_VALUES = [4, 2, 1, 0.5, 0.25];
 function decompose(dur, values, start, bar) {
   // split a duration into printable values, keeping pieces aligned to beats where possible
   const out = [];
-  let rem = Math.round(dur * 2) / 2, s = start;
+  let rem = Math.round(dur * 4) / 4, s = start;
   while (rem > 0.01) {
-    let v = values.find((x) => x <= rem + 1e-6 && (x < 1 || (s % 1 === 0) || x === 0.5)) ?? 0.5;
+    let v = values.find((x) => x <= rem + 1e-6 && (x < 1 || (s % 1 === 0))) ?? values[values.length - 1];
+    if (v === 0.75 && s % 0.5 !== 0) v = 0.25;
     // avoid a dotted value straddling the middle of the bar in 4/4
     if (bar === 4 && v === 3 && s % 4 !== 0) v = 2;
     if (bar === 4 && v === 2 && s % 2 !== 0) v = 1;
@@ -137,14 +138,16 @@ export function createScore(svg, arrangement, { flats = false, ppb = 64 } = {}) 
         if (up) {
           const sx = x + 5.6, sy = top - 34;
           el('line', { x1: sx, x2: sx, y1: bot, y2: sy, class: 'stem' }, g);
-          if (v === 0.5) glyph('flag8Up', sx - 0.6, sy, g);
+          if (v === 0.5 || v === 0.75) glyph('flag8Up', sx - 0.6, sy, g);
+          if (v === 0.25) glyph('flag16Up', sx - 0.6, sy, g);
         } else {
           const sx = x - 5.6, sy = bot + 34;
           el('line', { x1: sx, x2: sx, y1: top, y2: sy, class: 'stem' }, g);
-          if (v === 0.5) glyph('flag8Down', sx - 0.6, sy, g);
+          if (v === 0.5 || v === 0.75) glyph('flag8Down', sx - 0.6, sy, g);
+          if (v === 0.25) glyph('flag16Down', sx - 0.6, sy, g);
         }
       }
-      if (v === 1.5 || v === 3) heads.forEach((h) => { const y = yOf(h.d, staff); el('circle', { cx: x + 11, cy: h.d % 2 === (staff === 'R' ? 0 : 0) ? y - 3 : y, r: 1.8, class: 'dot' }, g); });
+      if (v === 0.75 || v === 1.5 || v === 3) heads.forEach((h) => { const y = yOf(h.d, staff); el('circle', { cx: x + 11, cy: h.d % 2 === (staff === 'R' ? 0 : 0) ? y - 3 : y, r: 1.8, class: 'dot' }, g); });
       // tie from previous piece
       const prev = pi > 0 ? xOf(pieces[pi - 1][0]) : (n.tied && lastPieceEnd[staff] !== null ? lastPieceEnd[staff] : null);
       if (prev !== null) heads.forEach((h) => {
@@ -181,5 +184,6 @@ function drawRest(svg, parent, x, v, staff) {
   if (v === 4) el('rect', { x: x - 6, y: midY - SP, width: 12, height: 5, class: 'rest' }, parent);
   else if (v === 2) el('rect', { x: x - 6, y: midY - 5, width: 12, height: 5, class: 'rest' }, parent);
   else if (v === 1) glyph('restQuarter', x - 5, midY, parent, 'glyph rest');
-  else glyph('restEighth', x - 4, midY, parent, 'glyph rest');
+  else if (v === 0.5) glyph('restEighth', x - 4, midY, parent, 'glyph rest');
+  else glyph('rest16th', x - 4, midY, parent, 'glyph rest');
 }

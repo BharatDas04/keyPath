@@ -64,6 +64,9 @@ button, input, select { font: inherit; color: inherit; }
 .song-item .meta small { color: var(--ink-2); }
 .song-item .go { color: var(--ink-2); font-size: 22px; }
 .empty { color: var(--ink-2); margin: 4px 0; font-size: 15px; }
+.lib-tools { margin-top: 14px; }
+.desk-make { display: grid; gap: 6px; }
+.desk-make .btn { justify-self: start; }
 .install-hint { color: var(--ink-2); font-size: 14px; margin: 28px 0 24px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: var(--radius); }
 
 /* Bars and buttons */

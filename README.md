@@ -20,6 +20,10 @@ Known limits: YouTube audio can't be downloaded by the app (YouTube's terms and 
 
 Music glyphs: Bravura font outlines, SIL Open Font License 1.1.
 
+## Windows app
+
+For much better notes, the Windows version uses the Pop2Piano AI model on your PC. See [desktop/README.md](desktop/README.md).
+
 ## Note finder (Basic Pitch)
 
 When adding a song, the app first runs Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model (Apache-2.0) on the phone via TensorFlow.js (`vendor/`, loaded on first use, ~1.4 MB). The melody is picked from its notes, favouring loud, long and "sung" notes (pitch wobble/vibrato). If the model can't load, the built-in signal-processing method is used.

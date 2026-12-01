@@ -31,6 +31,9 @@
       <p id="my-empty" class="empty">Songs you add will show up here.</p>
       <h2 class="sec">Practice pieces</h2>
       <ul id="demo-songs" class="song-list"></ul>
+      <div class="row lib-tools">
+        <label class="btn file-btn">Import a song file<input id="import-in" type="file" accept=".json,application/json"></label>
+      </div>
       <p class="install-hint" id="install-hint">To install on iPhone or iPad: open in Safari, tap <b>Share</b>, then <b>Add to Home Screen</b>.</p>
     </section>
 
@@ -43,6 +46,10 @@
           <div class="step-main">
             <label for="yt-url">YouTube link</label>
             <div class="row"><input id="yt-url" type="url" inputmode="url" placeholder="https://youtu.be/…" autocomplete="off"><button id="yt-load" class="btn">Load</button></div>
+            <div id="desk-make" class="desk-make" hidden>
+              <button id="desk-go" class="btn primary">🎹 Make the piano sheet from this link</button>
+              <p class="note" id="desk-note">Runs on this computer with the Pop2Piano model.</p>
+            </div>
             <div id="yt-frame" class="yt-frame" hidden></div>
             <label for="song-title">Song name</label>
             <input id="song-title" type="text" placeholder="e.g. My favourite song">
@@ -122,6 +129,7 @@
           <label class="set-row"><span>Accept the right note in any octave</span><input type="checkbox" id="chk-octave" checked></label>
           <label class="set-row"><span>Fix notes (tap a note to change it)</span><input type="checkbox" id="chk-edit"></label>
           <label class="set-row" id="row-video"><span>Show the YouTube video</span><input type="checkbox" id="chk-video"></label>
+          <div class="set-row"><span>Song file (to move it to another device)</span><button class="btn" id="btn-export">Save song file</button></div>
           <div class="set-row"><button class="btn danger" id="btn-delete">Delete song</button><button class="btn primary" id="close-settings">Done</button></div>
         </div>
       </div>

@@ -60,6 +60,7 @@ function splitAtBars(start, dur, bar) {
 }
 
 export function arrange(sheet, { difficulty = 'normal', transpose = 0 } = {}) {
+  if (sheet.piano && sheet.piano.length) return arrangePiano(sheet, { difficulty, transpose });
   const bar = sheet.beatsPerBar || 4;
   const notes = [];
   // right hand
@@ -97,6 +98,28 @@ export function arrange(sheet, { difficulty = 'normal', transpose = 0 } = {}) {
         notes.push({ hand: 'L', midi, start: s, dur: d, label, src: ci });
       }
     }
+  });
+  notes.sort((a, b) => a.start - b.start || (a.hand === 'R' ? -1 : 1));
+  const end = notes.reduce((m, n) => Math.max(m, n.start + n.dur), 0);
+  return { notes, bars: Math.max(1, Math.ceil(end / bar)), beatsPerBar: bar };
+}
+
+// A full two-hand part made elsewhere (e.g. the desktop app's Pop2Piano pipeline).
+// Easy mode thins the left hand to its lowest note and the right hand to its top note.
+function arrangePiano(sheet, { difficulty, transpose }) {
+  const bar = sheet.beatsPerBar || 4;
+  const chordAt = (t) => sheet.chords?.find((c) => t >= c.start && t < c.start + c.dur);
+  const labelled = new Set();
+  const notes = [];
+  sheet.piano.forEach((n, i) => {
+    let midi = n.midi.map((m) => m + transpose).sort((a, b) => a - b);
+    if (difficulty === 'easy') midi = n.hand === 'L' ? [midi[0]] : [midi[midi.length - 1]];
+    let label;
+    if (n.hand === 'L') {
+      const c = chordAt(n.start);
+      if (c && !labelled.has(c)) { labelled.add(c); label = chordName({ root: (c.root + transpose + 120) % 12, quality: c.quality }, sheet.flats); }
+    }
+    for (const [s, d, tied] of splitAtBars(n.start, n.dur, bar)) notes.push({ hand: n.hand, midi, start: s, dur: d, tied, src: i, label: tied ? undefined : label, piano: true });
   });
   notes.sort((a, b) => a.start - b.start || (a.hand === 'R' ? -1 : 1));
   const end = notes.reduce((m, n) => Math.max(m, n.start + n.dur), 0);

@@ -1,0 +1,7 @@
+.venv/
+songs/
+__pycache__/
+*.mp3
+*.m4a
+*.webm
+*.wav

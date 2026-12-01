@@ -139,7 +139,7 @@ $('#file-in').onchange = async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   if (!$('#song-title').value) $('#song-title').value = f.name.replace(/\.[^.]+$/, '');
-  analyse(await f.arrayBuffer());
+  analyse(await f.arrayBuffer(), f.name);
   e.target.value = '';
 };
 
@@ -150,10 +150,63 @@ function micErrorText(err) {
   return 'Could not start the microphone: ' + (err?.message || err);
 }
 
-async function analyse(arrayBuffer) {
+// ---------------- desktop helper (KeyPath for Windows serves this page from 127.0.0.1) ----------------
+let DESKTOP = null;
+async function detectDesktop() {
+  if (!/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return;
+  try {
+    const r = await fetch('/api/health', { cache: 'no-store' });
+    if (r.ok) DESKTOP = await r.json();
+  } catch { /* plain web version */ }
+  if (DESKTOP) {
+    $('#desk-make').hidden = false;
+    $('#desk-note').textContent = DESKTOP.device === 'cuda'
+      ? 'Runs on this computer with the Pop2Piano model, using your graphics card (about a minute per song).'
+      : 'Runs on this computer with the Pop2Piano model (a few minutes per song without a graphics card).';
+  }
+}
+
+function analyseCard() {
   const card = $('#analyse-card');
   card.hidden = false; card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  const setP = (p, label) => { $('#an-bar').style.width = Math.round(p * 100) + '%'; if (label) $('#an-label').textContent = label + '…'; };
+  return (p, label) => { $('#an-bar').style.width = Math.round(p * 100) + '%'; if (label) $('#an-label').textContent = label + '…'; };
+}
+
+async function desktopJob(startReq) {
+  const setP = analyseCard();
+  setP(0.01, 'Starting');
+  $('#an-note').textContent = 'You can leave this page open and come back. The song is also saved in the KeyPath\\desktop\\songs folder.';
+  let job;
+  try {
+    const r = await startReq();
+    job = await r.json();
+    if (!r.ok) throw new Error(job.error || 'Could not start');
+  } catch (err) { setP(0, 'Could not start'); toast(String(err.message || err), 6000); return; }
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 1000));
+    let st;
+    try { st = await (await fetch('/api/jobs/' + job.id, { cache: 'no-store' })).json(); } catch { continue; }
+    if (st.state === 'running') { setP(st.progress, st.label); continue; }
+    if (st.state === 'error') { setP(0, 'Something went wrong'); toast(st.error, 8000); return; }
+    const song = st.song;
+    if ($('#song-title').value.trim()) song.title = $('#song-title').value.trim();
+    if (!upsertSong(song)) toast("This song can't be saved in this browser.", 5000);
+    location.hash = '#/play/' + encodeURIComponent(song.id);
+    return;
+  }
+}
+$('#desk-go').onclick = () => {
+  const url = $('#yt-url').value.trim();
+  if (!parseYouTubeId(url)) { toast('Paste a YouTube link first.'); return; }
+  add.ytId = parseYouTubeId(url);
+  desktopJob(() => fetch('/api/jobs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, title: $('#song-title').value.trim() || null }) }));
+};
+
+async function analyse(arrayBuffer, filename = 'recording.m4a') {
+  if (DESKTOP) {
+    return desktopJob(() => fetch('/api/jobs-file', { method: 'POST', headers: { 'X-Filename': filename, 'X-Title': $('#song-title').value.trim() || '' }, body: arrayBuffer }));
+  }
+  const setP = analyseCard();
   setP(0.01, 'Opening the audio');
   let samples;
   try {
@@ -521,6 +574,29 @@ $('#btn-delete').onclick = () => {
   if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { b.dataset.confirm = ''; b.textContent = 'Delete song'; }, 3000); return; }
   deleteSong(P.song.id); $('#settings').hidden = true; location.hash = '#/';
 };
+$('#btn-export').onclick = () => {
+  const blob = new Blob([JSON.stringify(P.song)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = (P.song.title || 'song').replace(/[^\w\- ]+/g, '').trim().slice(0, 60) + '.keypath.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$('#import-in').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const song = JSON.parse(await f.text());
+    if (!song?.sheet || !Array.isArray(song.sheet.melody)) throw new Error('not a KeyPath song');
+    song.demo = false;
+    song.id ||= 's' + Date.now().toString(36);
+    if (getSong(song.id)?.demo) song.id = 's' + Date.now().toString(36);
+    song.settings ||= { difficulty: 'normal', hands: 'R', mode: 'wait', speed: 0.75, transpose: 0, names: true, lenient: true };
+    upsertSong(song);
+    toast(`Added “${song.title}”.`);
+    renderLibrary();
+  } catch { toast("That file isn't a KeyPath song file.", 5000); }
+};
 $('#done-close').onclick = () => ($('#done-sheet').hidden = true);
 $('#done-again').onclick = () => { $('#done-sheet').hidden = true; P.practice.reset(0); markSteps(); if (P.listening) P.practice.start(performance.now()); };
 
@@ -534,17 +610,20 @@ $('#score').addEventListener('click', (e) => {
   if (!n) return;
   // demos become a personal copy the first time they're edited
   if (P.song.demo) { P.song = { ...P.song, id: 's' + Date.now().toString(36), demo: false, title: P.song.title + ' (my version)' }; $('#play-title').textContent = P.song.title; $('#btn-delete').hidden = false; }
-  P.selected = { hand, src: n.src, start };
+  P.selected = { hand, src: n.src, start, piano: !!n.piano };
   showEdit();
 });
 function showEdit() {
   const sel = P.selected; const bar = $('#edit-bar'); bar.hidden = false;
   $$('.score .note.sel').forEach((x) => x.classList.remove('sel'));
   (P.score.byStart.get(sel.start) || []).filter((g) => g.classList.contains('hand-' + sel.hand)).forEach((g) => g.classList.add('sel'));
-  const isMel = sel.hand === 'R';
+  const isMel = sel.hand === 'R' || sel.piano;
   $$('#edit-bar [data-edit="up"], #edit-bar [data-edit="down"]').forEach((b) => (b.hidden = !isMel));
   const cs = $('#edit-chord'); cs.hidden = isMel;
-  if (isMel) {
+  if (sel.piano) {
+    const pn = P.song.sheet.piano[sel.src];
+    $('#edit-what').textContent = pn ? pn.midi.map((m) => midiName(m + settings().transpose, P.song.sheet.flats)).join(' ') : '';
+  } else if (isMel) {
     const m = P.song.sheet.melody[sel.src];
     $('#edit-what').textContent = m ? midiName(m.midi + settings().transpose, P.song.sheet.flats) : '';
   } else {
@@ -569,10 +648,14 @@ $('#edit-bar').addEventListener('click', (e) => {
   const sel = P.selected; if (!sel) return;
   const sh = P.song.sheet;
   if (act === 'del') {
-    if (sel.hand === 'R') sh.melody.splice(sel.src, 1); else sh.chords.splice(sel.src, 1);
+    if (sel.piano) sh.piano.splice(sel.src, 1);
+    else if (sel.hand === 'R') sh.melody.splice(sel.src, 1); else sh.chords.splice(sel.src, 1);
     persist(); closeEdit(); build(P.practice.step?.start ?? 0); return;
   }
-  if (sel.hand === 'R') {
+  if (sel.piano) {
+    const pn = sh.piano[sel.src]; pn.midi = pn.midi.map((m) => m + (act === 'up' ? 1 : -1));
+    pn.midi.forEach((m) => playNote(m + settings().transpose, 0, 0.4));
+  } else if (sel.hand === 'R') {
     const m = sh.melody[sel.src]; m.midi += act === 'up' ? 1 : -1;
     playNote(m.midi + settings().transpose, 0, 0.4);
   }
@@ -608,6 +691,7 @@ function stopEverything() {
 // ---------------- boot ----------------
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.self === window.top && !document.getElementById('kp-worker-src')) navigator.serviceWorker.register('sw.js').catch(() => {});
 applyMicAvailability();
+detectDesktop();
 route();
 
 // exposed for automated tests

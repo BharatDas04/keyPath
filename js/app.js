@@ -72,12 +72,22 @@ function openAdd() {
   $('#rec-start').disabled = false; $('#rec-stop').disabled = true; $('#rec-time').textContent = '0:00';
 }
 
+// Embedded inside another site (e.g. a claude.ai artifact): YouTube players and lookups are blocked there.
+const EMBEDDED = (() => { try { return window.self !== window.top && !window.top.location.href; } catch { return true; } })();
+
 async function loadYouTube() {
   const id = parseYouTubeId($('#yt-url').value);
   if (!id) { toast("That doesn't look like a YouTube link."); return; }
   add.ytId = id;
   const box = $('#yt-frame');
   box.hidden = false;
+  if (EMBEDDED) {
+    box.classList.add('linked');
+    box.innerHTML = `<p>✓ Video linked. This version can't play YouTube inside the app, and no app can turn a YouTube link straight into notes, so the next step is to give me the song's audio below.</p>`;
+    $('#song-title').focus();
+    $$('.step-card')[1].scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
   box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${id}?playsinline=1&rel=0" title="YouTube video" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
   try {
     const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`);
@@ -221,7 +231,7 @@ function openPlay(song) {
   $('#sel-speed').value = String(s.speed);
   $('#chk-names').checked = s.names; $('#chk-octave').checked = s.lenient; $('#chk-edit').checked = false;
   $('#tr-val').textContent = s.transpose > 0 ? '+' + s.transpose : s.transpose;
-  $('#row-video').hidden = !song.youtubeId; $('#chk-video').checked = false; $('#video-panel').hidden = true;
+  $('#row-video').hidden = !song.youtubeId || EMBEDDED; $('#chk-video').checked = false; $('#video-panel').hidden = true;
   $('#btn-delete').hidden = !!song.demo;
   $('#btn-mic').textContent = micLabel();
   setStatus(micAvailable ? 'Tap “Play along” and allow the mic, or tap the keys.' : 'Tap “Start”, then tap the highlighted keys below.');

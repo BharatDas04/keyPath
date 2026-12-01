@@ -164,9 +164,20 @@ async function analyse(arrayBuffer) {
     return;
   }
   if (samples.length < SR * 5) { setP(0, 'That was too short'); toast('I need at least 5 seconds of music.'); return; }
+  // Step 1 (when available): Spotify's Basic Pitch model finds the notes; it runs on the phone's GPU.
+  let notes = null;
+  try {
+    setP(0.03, 'Loading the note finder');
+    await loadNoteModel();
+    notes = await window.KPBasicPitch.run(samples, new URL('vendor/basic-pitch-model/model.json', location.href).href,
+      (p) => setP(0.05 + 0.6 * p, 'Listening for notes'));
+  } catch (err) {
+    console.warn('Basic Pitch unavailable, using the built-in method', err);
+    notes = null;
+  }
   let sheet;
   try {
-    sheet = await runTranscription(samples, setP);
+    sheet = await runTranscription(samples, (p, label) => setP(notes ? 0.65 + 0.35 * p : p, label), notes);
   } catch (err) {
     setP(0, 'Something went wrong'); toast(String(err?.message || err), 6000); return;
   }
@@ -190,13 +201,23 @@ function makeWorker() {
   if (src) return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
   return new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 }
-function runTranscription(samples, setP) {
+// Loads TensorFlow.js + Basic Pitch on first use (about 1.4 MB, cached afterwards).
+let modelLoading = null;
+function loadNoteModel() {
+  if (window.KPBasicPitch) return Promise.resolve();
+  if (document.getElementById('kp-worker-src')) return Promise.reject(new Error('single-file build'));
+  const addScript = (src) => new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('could not load ' + src)); document.head.appendChild(el); });
+  modelLoading ||= addScript('vendor/tf.min.js').then(() => addScript('vendor/basicpitch.js'));
+  return modelLoading;
+}
+
+function runTranscription(samples, setP, notes = null) {
   return new Promise((resolve, reject) => {
     let worker;
     const fallback = () => {
       setP(0.02, 'Analysing');
       // let the progress bar paint before the heavy work starts
-      setTimeout(() => { try { resolve(transcribe(samples, { onProgress: () => {} })); } catch (e) { reject(e); } }, 50);
+      setTimeout(() => { try { resolve(transcribe(samples, { onProgress: () => {}, notes })); } catch (e) { reject(e); } }, 50);
     };
     try { worker = makeWorker(); } catch { fallback(); return; }
     const copy = samples.slice();
@@ -207,7 +228,7 @@ function runTranscription(samples, setP) {
       else if (m.type === 'error') { worker.terminate(); reject(new Error(m.message)); }
       else if (m.type === 'done') { worker.terminate(); resolve(m.sheet); }
     };
-    worker.postMessage({ samples: copy }, [copy.buffer]);
+    worker.postMessage({ samples: copy, notes }, [copy.buffer]);
   });
 }
 

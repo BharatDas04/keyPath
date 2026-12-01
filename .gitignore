@@ -1,2 +1,5 @@
 node_modules/
 .DS_Store
+test/*.wav
+test/*.truth.json
+test/*.notes.json

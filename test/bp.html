@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><script src="../vendor/tf.min.js"></script><script src="../vendor/basicpitch.js"></script>
+<script type="module">
+import { decodeToMono } from '../js/audio.js';
+window.runBP = async (file) => {
+  const buf = await (await fetch(file)).arrayBuffer();
+  const { samples } = await decodeToMono(buf, 22050);
+  const t0 = performance.now();
+  const notes = await KPBasicPitch.run(samples, '../vendor/basic-pitch-model/model.json', () => {});
+  return { ms: Math.round(performance.now() - t0), backend: tf.getBackend(), notes, samples: Array.from(samples) };
+};
+</script>

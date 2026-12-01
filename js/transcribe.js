@@ -240,9 +240,60 @@ function segmentNotes(track, onset, fps) {
   return notes;
 }
 
+// ---------- melody from model notes ----------
+// notes: polyphonic note events from the Basic Pitch model, in seconds.
+// Picks one line through them: the most prominent note in the melody range at each moment,
+// ignoring overtone "ghosts" (an octave/twelfth above a louder note) and favouring higher notes slightly.
+export function melodyFromNotes(notes, { lo = 52, hi = 90 } = {}) {
+  // 1. stitch fragments: the model often splits a held or wobbly (sung) note into pieces
+  const byPitch = new Map();
+  for (const n of [...notes].sort((a, b) => a.start - b.start)) {
+    const list = byPitch.get(n.midi) || [];
+    const last = list[list.length - 1];
+    // join only onto a short piece: a full-length note followed by the same pitch is a repeated note
+    if (last && n.start - (last.start + last.dur) < 0.08 && last.piece < 0.4) {
+      last.dur = Math.max(last.dur, n.start + n.dur - last.start);
+      last.piece = n.dur;
+      last.amp = Math.max(last.amp, n.amp); last.bend = Math.max(last.bend || 0, n.bend || 0);
+    } else list.push({ ...n, piece: n.dur });
+    byPitch.set(n.midi, list);
+  }
+  const all = [...byPitch.values()].flat();
+  const cands = all.filter((n) => n.midi >= lo && n.midi <= hi && n.dur >= 0.06);
+  const overlaps = (a, b) => a.start < b.start + b.dur && b.start < a.start + a.dur;
+  // 2. score: loud, long, and "sung" (pitch wobble/vibrato: piano and drums don't bend) win;
+  //    overtone ghosts of a louder lower note are dropped; a slight preference for higher notes
+  const ghost = (c) => (c.bend || 0) < 0.2 && all.some((o) => o !== c && [12, 19, 24].includes(c.midi - o.midi) && o.amp >= c.amp && overlaps(c, o) && Math.abs(c.start - o.start) < 0.05);
+  const scored = cands.filter((c) => !ghost(c))
+    .map((c) => ({ ...c, score: c.amp * Math.pow(Math.min(c.dur, 2), 0.5) * (1 + 3 * Math.min(c.bend || 0, 1)) + 0.004 * (c.midi - lo) }));
+  if (!scored.length) return [];
+  const end = Math.max(...scored.map((n) => n.start + n.dur));
+  const step = 0.02, F = Math.ceil(end / step) + 1;
+  const pick = new Array(F).fill(null);
+  const best = new Float32Array(F);
+  for (const n of scored) {
+    for (let f = Math.floor(n.start / step); f < Math.ceil((n.start + n.dur) / step) && f < F; f++) {
+      if (n.score > best[f]) { best[f] = n.score; pick[f] = n; }
+    }
+  }
+  // merge runs of the same note into segments
+  const segs = [];
+  let cur = null;
+  for (let f = 0; f < F; f++) {
+    const n = pick[f];
+    if (cur && n === cur.note) { cur.t1 = (f + 1) * step; continue; }
+    if (cur) segs.push(cur);
+    cur = n ? { note: n, midi: n.midi, t0: Math.max(n.start, f * step), t1: (f + 1) * step } : null;
+  }
+  if (cur) segs.push(cur);
+  // a note that only peeks through for a moment is noise
+  return segs.filter((g) => g.t1 - g.t0 >= 0.08).map((g) => ({ midi: g.midi, t0: g.t0, t1: g.t1 }));
+}
+
 // ---------- main ----------
 // samples: Float32Array mono at SR. Returns a song "lead sheet".
-export function transcribe(samples, { onProgress = () => {} } = {}) {
+// notes (optional): note events from the Basic Pitch model; when given they drive the melody.
+export function transcribe(samples, { onProgress = () => {}, notes = null } = {}) {
   const sr = SR;
   const nA = 8192, hopA = 1024; // chroma / bass
   const nB = 4096, hopB = 512; // onsets / melody
@@ -307,9 +358,15 @@ export function transcribe(samples, { onProgress = () => {} } = {}) {
   const key = detectKey(totalChroma);
 
   onProgress(0.55, 'Following the melody');
-  const track = trackMelody(framesB, nB, sr);
+  const frameTime = (f) => (f * hopB + nB / 2) / sr - (nB / 4) / sr;
+  let segs;
+  if (notes && notes.length) {
+    segs = melodyFromNotes(notes);
+  } else {
+    const track = trackMelody(framesB, nB, sr);
+    segs = segmentNotes(track, onset, fps).map((g) => ({ midi: g.midi, t0: frameTime(g.start), t1: frameTime(g.end) }));
+  }
   onProgress(0.85, 'Writing the notes');
-  const segs = segmentNotes(track, onset, fps);
 
   // time (s) -> beat position (in tracker beats, fractional)
   const timeToBeat = (t) => {
@@ -319,12 +376,11 @@ export function transcribe(samples, { onProgress = () => {} } = {}) {
     }
     return beatTimes.length - 1 + (t - beatTimes[beatTimes.length - 1]) * (bpm / 60);
   };
-  const frameTime = (f) => (f * hopB + nB / 2) / sr - (nB / 4) / sr;
   const q = (x) => Math.round(x * 2) / 2;
 
   let melody = segs.map((s) => {
-    const b0 = timeToBeat(frameTime(s.start)) - phase;
-    const b1 = timeToBeat(frameTime(s.end)) - phase;
+    const b0 = timeToBeat(s.t0) - phase;
+    const b1 = timeToBeat(s.t1) - phase;
     return { midi: s.midi, start: q(b0), end: q(b1) };
   }).filter((n) => n.start >= 0);
   // monophonic cleanup: one note per start, truncate overlaps

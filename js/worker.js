@@ -4,6 +4,7 @@ import { transcribe } from './transcribe.js';
 self.onmessage = (e) => {
   try {
     const sheet = transcribe(e.data.samples, {
+      notes: e.data.notes,
       onProgress: (p, label) => self.postMessage({ type: 'progress', p, label }),
     });
     self.postMessage({ type: 'done', sheet });

@@ -19,3 +19,11 @@ node test/listen.test.mjs     # mic note detection on synthetic piano tones
 Known limits: YouTube audio can't be downloaded by the app (YouTube's terms and Safari both prevent it). Transcription of real recordings is approximate, especially the melody; chords are more reliable. Assumes 4/4 and a steady tempo.
 
 Music glyphs: Bravura font outlines, SIL Open Font License 1.1.
+
+## Note finder (Basic Pitch)
+
+When adding a song, the app first runs Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts) model (Apache-2.0) on the phone via TensorFlow.js (`vendor/`, loaded on first use, ~1.4 MB). The melody is picked from its notes, favouring loud, long and "sung" notes (pitch wobble/vibrato). If the model can't load, the built-in signal-processing method is used.
+
+On a synthetic test song with a singer, piano, bass, drums and reverb (`node test/realistic.mjs test`, then `node test/compare.mjs test/realistic`), melody accuracy went from 58% to 76%; chords stayed at 97%.
+
+Rebuild `vendor/basicpitch.js`: bundle `tools/basicpitch-entry.js` with esbuild, aliasing `@tensorflow/tfjs` to `tools/tfshim.js` (uses the global `tf` from `vendor/tf.min.js`, tfjs 3.21.0).

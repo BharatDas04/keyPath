@@ -86,21 +86,65 @@ export const DEMOS = [
 ];
 
 const KEY = 'keypath.songs.v1';
-// In-memory copy so the app still works (for this visit) where storage is blocked.
-let memory = null;
-export function loadLibrary() {
-  try { const v = localStorage.getItem(KEY); if (v !== null) return JSON.parse(v); } catch { /* storage blocked */ }
-  return memory ? structuredClone(memory) : [];
+const DEL_KEY = 'keypath.deleted.v1'; // id -> time it was deleted (also hides practice pieces)
+const DIRTY_KEY = 'keypath.dirty.v1'; // ids changed here and not yet sent to the sync server
+// In-memory copies so the app still works (for this visit) where storage is blocked.
+const memory = {};
+function readJSON(k, fallback) {
+  try { const v = localStorage.getItem(k); if (v !== null) return JSON.parse(v); } catch { /* storage blocked */ }
+  return k in memory ? structuredClone(memory[k]) : fallback;
 }
-export function saveLibrary(list) {
-  memory = structuredClone(list);
-  try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch { return false; }
+function writeJSON(k, v) {
+  memory[k] = structuredClone(v);
+  try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; }
 }
-export function allSongs() { return [...loadLibrary(), ...DEMOS]; }
+export function loadLibrary() { return readJSON(KEY, []); }
+export function saveLibrary(list) { return writeJSON(KEY, list); }
+export function deletedIds() { return readJSON(DEL_KEY, {}); }
+
+const listeners = new Set();
+export function onLibraryChange(fn) { listeners.add(fn); }
+function changed(id) {
+  const d = new Set(readJSON(DIRTY_KEY, [])); d.add(id); writeJSON(DIRTY_KEY, [...d]);
+  listeners.forEach((f) => f(id));
+}
+export function dirtyIds() { return readJSON(DIRTY_KEY, []); }
+export function clearDirty(ids) { const d = new Set(readJSON(DIRTY_KEY, [])); ids.forEach((i) => d.delete(i)); writeJSON(DIRTY_KEY, [...d]); }
+export function markAllDirty() {
+  const ids = [...loadLibrary().map((s) => s.id), ...Object.keys(deletedIds())];
+  writeJSON(DIRTY_KEY, [...new Set([...dirtyIds(), ...ids])]);
+}
+
+export function allSongs() {
+  const del = deletedIds();
+  return [...loadLibrary(), ...DEMOS.filter((d) => !del[d.id])];
+}
 export function getSong(id) { return allSongs().find((s) => s.id === id); }
-export function upsertSong(song) {
+export function upsertSong(song, { fromSync = false } = {}) {
+  if (!fromSync) song.updated = Date.now();
   const list = loadLibrary().filter((s) => s.id !== song.id);
   list.unshift(song);
-  return saveLibrary(list);
+  list.sort((a, b) => (b.created || 0) - (a.created || 0));
+  const ok = saveLibrary(list);
+  const del = deletedIds();
+  if (del[song.id]) { delete del[song.id]; writeJSON(DEL_KEY, del); }
+  if (!fromSync) changed(song.id);
+  return ok;
 }
-export function deleteSong(id) { saveLibrary(loadLibrary().filter((s) => s.id !== id)); }
+export function deleteSong(id, { fromSync = false, at = Date.now() } = {}) {
+  saveLibrary(loadLibrary().filter((s) => s.id !== id));
+  const del = deletedIds(); del[id] = at; writeJSON(DEL_KEY, del);
+  if (!fromSync) changed(id);
+}
+export function restoreDemos() {
+  const del = deletedIds();
+  for (const d of DEMOS) if (del[d.id]) { delete del[d.id]; writeJSON(DEL_KEY, del); upsertDemoRestore(d.id); }
+}
+function upsertDemoRestore(id) {
+  // tell other devices: a "not deleted" marker newer than the deletion
+  const d = new Set(readJSON(DIRTY_KEY, [])); d.add(id); writeJSON(DIRTY_KEY, [...d]);
+  const r = readJSON('keypath.restored.v1', {}); r[id] = Date.now(); writeJSON('keypath.restored.v1', r);
+  listeners.forEach((f) => f(id));
+}
+export function restoredAt(id) { return readJSON('keypath.restored.v1', {})[id] || 0; }
+export function isDemoId(id) { return DEMOS.some((d) => d.id === id); }

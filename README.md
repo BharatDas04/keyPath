@@ -28,6 +28,14 @@ Use **Add sheet music** on the home screen.
 
 In play-along you can use ⏮ ◀ ▶ (or the Home and arrow keys) to move by bar, or tap any note to start from there.
 
+## Sync between devices
+
+Songs can sync between your devices through a free Supabase project. To set it up:
+1. Run `sync/supabase-setup.sql` in the project's SQL Editor.
+2. Put the project URL and its public (anon) key in `js/sync-config.js`.
+
+In the app, open **Sync devices**, then open the sync link once on each of your other devices. There are no accounts: the link is the key, so keep it private.
+
 ## Windows app
 
 For much better notes, the Windows version uses the Pop2Piano AI model on your PC. See [desktop/README.md](desktop/README.md).

@@ -1,4 +1,5 @@
-import { allSongs, getSong, upsertSong, deleteSong } from './songs.js';
+import { allSongs, getSong, upsertSong, deleteSong, deletedIds, restoreDemos, DEMOS } from './songs.js';
+import { syncAvailable, syncCode, syncLink, parseSyncCode, turnOn, join, turnOff, syncNow, startAutoSync, onSyncStatus, onRemoteChange, lastSynced } from './sync.js';
 import { arrange, chordName, QUAL } from './arrange.js';
 import { createScore, drawClefs, SCORE_HEIGHT, spell } from './score.js';
 import { Listener } from './listen.js';
@@ -19,6 +20,7 @@ function toast(msg, ms = 3200) {
 
 // ---------------- routing ----------------
 function route() {
+  if (location.hash.startsWith('#sync=')) { joinFromLink(); return; } // joinFromLink switches to the song list
   const h = location.hash || '#/';
   stopEverything();
   $$('.view').forEach((v) => (v.hidden = true));
@@ -35,9 +37,20 @@ function songRow(s) {
   li.className = 'song-item';
   const thumb = s.youtubeId ? `style="background-image:url(https://i.ytimg.com/vi/${s.youtubeId}/mqdefault.jpg)"` : '';
   const key = s.sheet.key ? `${KEYS[s.sheet.key.tonic]}${s.sheet.key.mode === 'minor' ? ' minor' : ' major'}` : '';
-  li.innerHTML = `<div class="thumb" ${thumb}>${s.youtubeId ? '' : '🎹'}</div><div class="meta"><b></b><small>${s.sheet.bpm} BPM · ${key}${s.demo ? '' : ' · from you'}</small></div><span class="go">›</span>`;
+  li.innerHTML = `<div class="thumb" ${thumb}>${s.youtubeId ? '' : '🎹'}</div><div class="meta"><b></b><small>${s.sheet.bpm} BPM · ${key}${s.demo ? '' : ' · from you'}</small></div><button class="del" aria-label="Delete">🗑</button><span class="go">›</span>`;
   li.querySelector('b').textContent = s.title;
   li.onclick = () => (location.hash = '#/play/' + encodeURIComponent(s.id));
+  const del = li.querySelector('.del');
+  del.onclick = (e) => {
+    e.stopPropagation();
+    if (!del.classList.contains('confirm')) {
+      del.classList.add('confirm'); del.textContent = 'Delete';
+      setTimeout(() => { del.classList.remove('confirm'); del.textContent = '🗑'; }, 3000);
+      return;
+    }
+    deleteSong(s.id); renderLibrary();
+    toast(`Deleted “${s.title}”${syncCode() ? ' on all your devices' : ''}.`);
+  };
   return li;
 }
 function renderLibrary() {
@@ -46,7 +59,60 @@ function renderLibrary() {
   $('#my-songs').replaceChildren(...mine.map(songRow));
   $('#demo-songs').replaceChildren(...demos.map(songRow));
   $('#my-empty').hidden = mine.length > 0;
+  const del = deletedIds();
+  $('#restore-demos').hidden = !DEMOS.some((d) => del[d.id]);
   $('#install-hint').hidden = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+}
+
+$('#restore-demos').onclick = () => { restoreDemos(); renderLibrary(); };
+
+// ---------------- sync between devices ----------------
+function ago(t) {
+  const s = Math.round((Date.now() - t) / 1000);
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+}
+function renderSync(st = { state: syncCode() ? 'ok' : 'off' }) {
+  if (!syncAvailable()) return;
+  $('#sync-box').hidden = false;
+  const on = !!syncCode();
+  $('#sync-dot').className = 'sync-dot ' + (on ? st.state : '');
+  $('#sync-text').textContent = !on ? 'Your songs are only on this device.'
+    : st.state === 'syncing' ? 'Syncing…'
+    : st.state === 'error' ? (st.error === 'offline' ? 'Offline. Will sync when you are back online.' : "Couldn't sync right now. Will try again.")
+    : `Synced with your devices${lastSynced() ? ' · ' + ago(lastSynced()) : ''}`;
+  $('#sync-open').textContent = on ? 'Sync link' : 'Sync devices';
+  $('#sync-off').hidden = on; $('#sync-on-box').hidden = !on;
+  if (on) $('#sync-link').value = syncLink();
+}
+$('#sync-open').onclick = () => { renderSync(); $('#sync-sheet').hidden = false; };
+$('#sync-close').onclick = () => ($('#sync-sheet').hidden = true);
+$('#sync-sheet').addEventListener('click', (e) => { if (e.target.id === 'sync-sheet') e.currentTarget.hidden = true; });
+$('#sync-on').onclick = async () => { await turnOn(); renderSync(); renderLibrary(); };
+$('#sync-join').onclick = async () => {
+  const code = parseSyncCode($('#sync-paste').value);
+  if (!code) { toast("That doesn't look like a KeyPath sync link.", 5000); return; }
+  await join(code); renderSync(); renderLibrary(); $('#sync-sheet').hidden = true;
+  toast('This device is now synced.');
+};
+$('#sync-copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(syncLink()); toast('Link copied.'); }
+  catch { $('#sync-link').select(); toast('Select the link and copy it.'); }
+};
+$('#sync-share').onclick = () => { if (navigator.share) navigator.share({ title: 'KeyPath sync link', url: syncLink() }).catch(() => {}); else $('#sync-copy').click(); };
+$('#sync-now').onclick = () => syncNow().then(() => renderLibrary());
+$('#sync-stop').onclick = () => { turnOff(); renderSync(); toast('Sync is off on this device. Your songs stay here.'); };
+onSyncStatus((st) => renderSync(st));
+onRemoteChange(() => { if (!$('#view-library').hidden) renderLibrary(); });
+// opening a sync link (…/#sync=CODE) joins this device
+async function joinFromLink() {
+  const m = /^#sync=([A-Za-z0-9_-]{24,64})$/.exec(location.hash);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search + '#/');
+  route();
+  if (!syncAvailable()) return;
+  if (syncCode() === m[1]) { toast('This device is already synced.'); return; }
+  await join(m[1]); renderLibrary();
+  toast('This device is now synced. Your songs from your other devices are here.', 5000);
 }
 
 // ---------------- add a song ----------------
@@ -320,7 +386,7 @@ function openPlay(song) {
   $('#chk-names').checked = s.names; $('#chk-octave').checked = s.lenient; $('#chk-edit').checked = false;
   $('#tr-val').textContent = s.transpose > 0 ? '+' + s.transpose : s.transpose;
   $('#row-video').hidden = !song.youtubeId || EMBEDDED; $('#chk-video').checked = false; $('#video-panel').hidden = true;
-  $('#btn-delete').hidden = !!song.demo;
+  $('#btn-delete').hidden = false;
   $('#btn-mic').textContent = micLabel();
   setStatus(micAvailable ? 'Tap “Play along” and allow the mic, or tap the keys.' : 'Tap “Start”, then tap the highlighted keys below.');
   build(0);
@@ -817,6 +883,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:' && window.sel
 }
 applyMicAvailability();
 detectDesktop();
+joinFromLink().finally(startAutoSync);
 try { prefetchPiano(); } catch { /* the synth still works */ }
 route();
 

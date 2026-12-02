@@ -36,6 +36,12 @@
       <p id="my-empty" class="empty">Songs you add will show up here.</p>
       <h2 class="sec">Practice pieces</h2>
       <ul id="demo-songs" class="song-list"></ul>
+      <button class="link-btn" id="restore-demos" hidden>Bring back deleted practice pieces</button>
+      <div class="sync-box" id="sync-box" hidden>
+        <span class="sync-dot" id="sync-dot"></span>
+        <span id="sync-text">Your songs are only on this device.</span>
+        <button class="btn" id="sync-open">Sync devices</button>
+      </div>
       <div class="row lib-tools">
         <label class="btn file-btn">Import a song file<input id="import-in" type="file" accept=".json,application/json"></label>
       </div>
@@ -90,6 +96,25 @@
         </div>
       </div>
     </section>
+
+    <div class="sheet-backdrop" id="sync-sheet" hidden>
+      <div class="sheet">
+        <h3>Your songs on all your devices</h3>
+        <div id="sync-off">
+          <p class="note">Turn on sync here, then open your sync link once on each of your other devices: iPhone, iPad, PC, or the Windows app. Songs you add or delete on one show up on the others. No account needed.</p>
+          <div class="row"><button class="btn primary" id="sync-on">Turn on sync</button></div>
+          <p class="note">Already turned it on somewhere else? Paste that sync link here:</p>
+          <div class="row"><input id="sync-paste" type="url" placeholder="https://…#sync=…" autocomplete="off"><button class="btn" id="sync-join">Join</button></div>
+        </div>
+        <div id="sync-on-box" hidden>
+          <p class="note">Open this link once on each of your other devices. Keep it private: anyone with the link can see and change your songs.</p>
+          <input id="sync-link" readonly>
+          <div class="row"><button class="btn primary" id="sync-copy">Copy link</button><button class="btn" id="sync-share">Share…</button><button class="btn" id="sync-now">Sync now</button></div>
+          <button class="link-btn" id="sync-stop">Stop syncing on this device</button>
+        </div>
+        <div class="row"><button class="btn" id="sync-close">Close</button></div>
+      </div>
+    </div>
 
     <div class="sheet-backdrop" id="busy-sheet" hidden>
       <div class="sheet center">

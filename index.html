@@ -26,6 +26,11 @@
         <span class="plus">+</span>
         <span><strong>Add a song</strong><small>Paste a YouTube link and I'll write it out for piano</small></span>
       </button>
+      <label class="add-card sheet-card">
+        <span class="plus">♪</span>
+        <span><strong>Add sheet music</strong><small id="sheet-hint">A MusicXML or MIDI file. Photos and PDFs work in the Windows app.</small></span>
+        <input id="sheet-in" type="file" multiple accept=".musicxml,.xml,.mxl,.mid,.midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,audio/midi,audio/x-midi">
+      </label>
       <h2 class="sec">Your songs</h2>
       <ul id="my-songs" class="song-list"></ul>
       <p id="my-empty" class="empty">Songs you add will show up here.</p>
@@ -86,6 +91,14 @@
       </div>
     </section>
 
+    <div class="sheet-backdrop" id="busy-sheet" hidden>
+      <div class="sheet center">
+        <h3 id="busy-label">Reading the sheet music…</h3>
+        <div class="progress"><div id="busy-bar"></div></div>
+        <p class="note" id="busy-note">About 10 seconds per page.</p>
+      </div>
+    </div>
+
     <!-- Play -->
     <section id="view-play" class="view play" hidden>
       <header class="bar">
@@ -96,7 +109,9 @@
       <div class="controls">
         <button id="btn-mic" class="btn primary">🎤 Play along</button>
         <button id="btn-listen" class="btn">▶ Hear it</button>
-        <button id="btn-restart" class="btn" aria-label="Back to start">⏮</button>
+        <div class="seg transport" role="group" aria-label="Move">
+          <button id="btn-restart" aria-label="Back to start" title="Back to start">⏮</button><button id="btn-back" aria-label="Back one bar" title="Back one bar">◀</button><button id="btn-fwd" aria-label="Forward one bar" title="Forward one bar">▶</button>
+        </div>
         <div class="seg" id="seg-hands" role="group" aria-label="Hands">
           <button data-v="R">Right</button><button data-v="L">Left</button><button data-v="both">Both</button>
         </div>

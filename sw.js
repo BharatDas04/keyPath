@@ -1,7 +1,7 @@
 // Offline support: cache the app shell, network-first so updates show up quickly.
-const CACHE = 'keypath-v2';
+const CACHE = 'keypath-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/apple-touch-icon.png',
-  'js/app.js', 'js/arrange.js', 'js/audio.js', 'js/dsp.js', 'js/glyphs.js', 'js/listen.js', 'js/practice.js', 'js/score.js', 'js/songs.js', 'js/transcribe.js', 'js/worker.js'];
+  'js/app.js', 'js/arrange.js', 'js/audio.js', 'js/dsp.js', 'js/glyphs.js', 'js/listen.js', 'js/practice.js', 'js/score.js', 'js/sheetimport.js', 'js/songs.js', 'js/transcribe.js', 'js/worker.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {

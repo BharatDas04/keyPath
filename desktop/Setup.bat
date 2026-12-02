@@ -5,7 +5,7 @@ title KeyPath setup
 echo.
 echo  KeyPath setup
 echo  -------------
-echo  This installs what KeyPath needs (Python packages and the piano AI model).
+echo  This installs what KeyPath needs (Python packages, the piano AI model and the sheet music reader).
 echo  The first time it downloads a few GB, so it can take 10-30 minutes. Keep this window open.
 echo.
 
@@ -53,6 +53,28 @@ echo.
 echo Downloading the Pop2Piano model ^(about 1 GB, first time only^)...
 %VPY% -c "import pipeline; pipeline.load_pop2piano(lambda p, l: print(l)); print('Model ready.')" || goto :fail
 
+echo.
+echo Installing the sheet music reader ^(reads photos and PDFs of sheet music, about 300 MB^)...
+if "%PY%"=="py -3.10" (
+  echo  Skipped: the sheet music reader needs Python 3.11 or newer. Install Python 3.11 and run Setup again to add it.
+  goto :shortcut
+)
+if not exist ".venv-omr\Scripts\python.exe" (
+  %PY% -m venv .venv-omr || goto :omrfail
+)
+.venv-omr\Scripts\python.exe -m pip install --upgrade pip >nul || goto :omrfail
+.venv-omr\Scripts\python.exe -m pip install "homr[cpu]==0.7.1" || goto :omrfail
+.venv-omr\Scripts\homr.exe --init || goto :omrfail
+echo Sheet music reader ready.
+goto :shortcut
+
+:omrfail
+echo.
+echo  The sheet music reader could not be installed ^(see the error above^). Everything else works.
+echo  Run Setup again later to retry, or send Claude a screenshot.
+echo.
+
+:shortcut
 echo Creating a KeyPath shortcut on your Desktop...
 powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\KeyPath.lnk'); $s.TargetPath='%~dp0KeyPath.bat'; $s.WorkingDirectory='%~dp0'; $s.IconLocation='%SystemRoot%\System32\SHELL32.dll,137'; $s.Save()"
 

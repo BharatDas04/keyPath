@@ -22,8 +22,21 @@ The Windows version turns a YouTube link into a two-hand piano part. It uses Pop
 - Each song is also saved in `desktop\songs`.
 - **Moving a song to your iPhone or iPad:** open the song's ⚙ settings, click **Save song file**, then send the file to your phone. On the phone, open the web app and tap **Import a song file** on the home screen.
 
+## Sheet music (photos and PDFs)
+
+- On the home screen, click **Add sheet music** and pick a PDF, or one or more photos of the pages (JPG or PNG).
+  - Each page takes about 10 seconds.
+  - Several photos are joined into one song, in the order you pick them.
+- The reader is [homr](https://github.com/liebharc/homr), an open-source sheet music reader. Setup installs it in `desktop\.venv-omr`.
+- **What works best:** printed piano music shot straight on, flat, in good light, one page per photo.
+- **What reads less well:** handwritten music, very dense pages, and photos taken at an angle or in shadow.
+- **Not supported yet:** repeat signs and endings (the music is played once, as written). Tuplets get rounded.
+- To fix a wrong note, open ⚙ and turn on **Fix notes**.
+- MusicXML (.musicxml, .mxl) and MIDI (.mid) files don't need the reader. They also work in the iPhone/iPad version.
+
 ## If something goes wrong
 
 - **Setup stopped with an error:** take a screenshot of the black window.
 - **"YouTube refused the download":** run Setup.bat again. This updates the downloader.
+- **Test mode without the sheet reader:** `set KEYPATH_FAKE_OMR=..\test\sheet-waltz.musicxml`.
 - **Test mode without the AI:** `set KEYPATH_FAKE=..\test\desktop-sample.json` before running `KeyPath.bat`.

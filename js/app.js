@@ -6,6 +6,7 @@ import { Practice } from './practice.js';
 import { audioCtx, playNote, decodeToMono, setAudioSession, soundingNotes } from './audio.js';
 import { SR, transcribe } from './transcribe.js';
 import { midiName } from './dsp.js';
+import { songFromSheetFile, SHEET_EXT, IMAGE_EXT } from './sheetimport.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -163,6 +164,12 @@ async function detectDesktop() {
     $('#desk-note').textContent = DESKTOP.device === 'cuda'
       ? 'Runs on this computer with the Pop2Piano model, using your graphics card (about a minute per song).'
       : 'Runs on this computer with the Pop2Piano model (a few minutes per song without a graphics card).';
+    if (DESKTOP.omr) {
+      $('#sheet-hint').textContent = 'A photo or PDF of the sheet music (pick several photos for several pages), or a MusicXML or MIDI file.';
+      $('#sheet-in').accept += ',image/*,.pdf,application/pdf';
+    } else {
+      $('#sheet-hint').textContent = 'A MusicXML or MIDI file. For photos and PDFs, run Setup.bat again to add the sheet music reader.';
+    }
   }
 }
 
@@ -170,6 +177,16 @@ function analyseCard() {
   const card = $('#analyse-card');
   card.hidden = false; card.scrollIntoView({ behavior: 'smooth', block: 'center' });
   return (p, label) => { $('#an-bar').style.width = Math.round(p * 100) + '%'; if (label) $('#an-label').textContent = label + '…'; };
+}
+
+async function pollJob(id, setP) {
+  for (;;) {
+    await new Promise((res) => setTimeout(res, 1000));
+    let st;
+    try { st = await (await fetch('/api/jobs/' + id, { cache: 'no-store' })).json(); } catch { continue; }
+    if (st.state === 'running') { setP(st.progress, st.label); continue; }
+    return st;
+  }
 }
 
 async function desktopJob(startReq) {
@@ -182,12 +199,9 @@ async function desktopJob(startReq) {
     job = await r.json();
     if (!r.ok) throw new Error(job.error || 'Could not start');
   } catch (err) { setP(0, 'Could not start'); toast(String(err.message || err), 6000); return; }
-  for (;;) {
-    await new Promise((res) => setTimeout(res, 1000));
-    let st;
-    try { st = await (await fetch('/api/jobs/' + job.id, { cache: 'no-store' })).json(); } catch { continue; }
-    if (st.state === 'running') { setP(st.progress, st.label); continue; }
-    if (st.state === 'error') { setP(0, 'Something went wrong'); toast(st.error, 8000); return; }
+  const st = await pollJob(job.id, setP);
+  if (st.state === 'error') { setP(0, 'Something went wrong'); toast(st.error, 8000); return; }
+  {
     const song = st.song;
     if ($('#song-title').value.trim()) song.title = $('#song-title').value.trim();
     if (!upsertSong(song)) toast("This song can't be saved in this browser.", 5000);
@@ -300,7 +314,7 @@ function openPlay(song) {
   P.song = structuredClone(song);
   const s = settings();
   $('#play-title').textContent = song.title;
-  $('#play-meta').textContent = `${song.sheet.bpm} BPM · ${KEYS[(song.sheet.key?.tonic ?? 0)]}${song.sheet.key?.mode === 'minor' ? 'm' : ''}${song.demo ? '' : ' · auto-transcribed, may need fixes'}`;
+  $('#play-meta').textContent = `${song.sheet.bpm} BPM · ${KEYS[(song.sheet.key?.tonic ?? 0)]}${song.sheet.key?.mode === 'minor' ? 'm' : ''}${song.demo ? '' : song.source === 'sheet-musicxml' || song.source === 'sheet-midi' ? ' · from sheet music' : song.source === 'sheet-photo' ? ' · scanned, may need fixes' : ' · auto-transcribed, may need fixes'}`;
   setSeg('#seg-hands', s.hands); setSeg('#seg-mode', s.mode); setSeg('#seg-diff', s.difficulty);
   $('#sel-speed').value = String(s.speed);
   $('#chk-names').checked = s.names; $('#chk-octave').checked = s.lenient; $('#chk-edit').checked = false;
@@ -322,6 +336,7 @@ function build(fromBeat = 0) {
   drawClefs($('#clefs'));
   $('#score').classList.toggle('names', s.names);
   $('#score').classList.toggle('editing', $('#chk-edit').checked);
+  $('#score').classList.add('jump');
   layout();
   buildKeyboard();
   P.practice = new Practice(P.arr, { hands: s.hands, mode: s.mode, bpm: P.song.sheet.bpm, speed: s.speed, lenientOctave: s.lenient, ignore: soundingNotes });
@@ -541,7 +556,7 @@ function stopPlayback() {
   $('#btn-listen').textContent = '▶ Hear it';
 }
 
-$('#btn-restart').onclick = () => { stopPlayback(); P.practice.reset(0); P.cursor = 0; markSteps(); if (P.listening) P.practice.start(performance.now()); promptFor(P.practice.step); };
+$('#btn-restart').onclick = () => jumpTo(0);
 
 // segmented controls & settings
 function segHandler(sel, key, rebuild = true) {
@@ -597,13 +612,109 @@ $('#import-in').onchange = async (e) => {
     renderLibrary();
   } catch { toast("That file isn't a KeyPath song file.", 5000); }
 };
+// ---------------- sheet music import ----------------
+function busy(p, label, note) {
+  $('#busy-sheet').hidden = p == null;
+  if (p == null) return;
+  $('#busy-bar').style.width = Math.round(p * 100) + '%';
+  if (label) $('#busy-label').textContent = label + '…';
+  if (note != null) $('#busy-note').textContent = note;
+}
+function addImported(song) {
+  if (!upsertSong(song)) toast("This song can't be saved in this browser.", 5000);
+  renderLibrary();
+  location.hash = '#/play/' + encodeURIComponent(song.id);
+}
+async function importSheets(files) {
+  files = [...files];
+  if (!files.length) return;
+  const sheets = files.filter((f) => SHEET_EXT.test(f.name));
+  const images = files.filter((f) => IMAGE_EXT.test(f.name) || /^image\/|pdf/.test(f.type));
+  if (sheets.length) {
+    try {
+      const song = await songFromSheetFile(sheets[0]);
+      if (!song.sheet.piano.length) throw new Error('No notes found in this file.');
+      addImported(song);
+      toast(`Added “${song.title}” from the sheet music.`);
+    } catch (err) {
+      console.warn(err);
+      toast(/not (MusicXML|a MIDI|a zip)/.test(err.message) ? "I couldn't read that file. Use MusicXML (.musicxml, .mxl) or MIDI (.mid)." : err.message, 6000);
+    }
+    return;
+  }
+  if (!images.length) { toast('Pick a MusicXML or MIDI file' + (DESKTOP?.omr ? ', or a photo or PDF of the sheet music.' : '.'), 5000); return; }
+  if (!DESKTOP) { toast('Reading photos and PDFs needs the Windows app. Here, use a MusicXML or MIDI file (MuseScore and most notation apps can save one).', 8000); return; }
+  if (!DESKTOP.omr) { toast('The sheet music reader isn\'t installed. Close KeyPath, run Setup.bat again, then try again.', 8000); return; }
+  if (images.some((f) => /\.heic$/i.test(f.name) || f.type === 'image/heic')) { toast('HEIC photos aren\'t supported. Use JPG or PNG (on iPhone: Settings › Camera › Formats › Most Compatible).', 8000); return; }
+  // pack the pages: [u32 name length][name][u64 size][bytes] ...
+  busy(0.01, 'Sending the pages', `${images.length} ${images.length === 1 ? 'file' : 'files'}. About 10 seconds per page.`);
+  const enc = new TextEncoder(); const chunks = [];
+  for (const f of images) {
+    const name = enc.encode(f.name); const head = new DataView(new ArrayBuffer(4));
+    head.setUint32(0, name.length, true);
+    const size = new DataView(new ArrayBuffer(8)); size.setBigUint64(0, BigInt(f.size), true);
+    chunks.push(head, name, size, await f.arrayBuffer());
+  }
+  let job;
+  try {
+    const r = await fetch('/api/omr', { method: 'POST', body: new Blob(chunks) });
+    job = await r.json();
+    if (!r.ok) throw new Error(job.error || 'Could not start');
+  } catch (err) { busy(null); toast(String(err.message || err), 6000); return; }
+  const st = await pollJob(job.id, (p, label) => busy(p, label));
+  if (st.state === 'error') { busy(null); toast(st.error, 9000); return; }
+  try {
+    const base = images[0].name.replace(/\.[^.]+$/, '');
+    const song = await songFromSheetFile({ name: base + '.musicxml' }, { xmlText: st.musicxml });
+    if (!song.sheet.piano.length) throw new Error("I couldn't find any notes on that page.");
+    if (song.title === 'Sheet music' || !song.title.trim() || /^(IMG|DSC|PXL|Scan)[_ -]?\d/i.test(song.title)) song.title = 'Sheet music ' + new Date().toLocaleDateString();
+    song.source = 'sheet-photo';
+    busy(null);
+    addImported(song);
+    toast('Done. Notes read from a photo can have mistakes: tap ⚙ › Fix notes to correct them.', 6000);
+  } catch (err) { busy(null); toast(err.message, 6000); }
+}
+$('#sheet-in').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; importSheets(fs); };
+
+// ---------------- moving around the score ----------------
+function jumpTo(beat) {
+  stopPlayback(); closeEdit();
+  $('#done-sheet').hidden = true;
+  P.practice.reset(Math.max(0, beat));
+  P.cursor = P.practice.cursor;
+  markSteps();
+  if (P.listening) P.practice.start(performance.now());
+  promptFor(P.practice.step);
+}
+function moveBars(dir) {
+  const pr = P.practice; if (!pr?.steps.length) return;
+  const bar = P.arr.beatsPerBar || 4;
+  const cur = pr.step?.start ?? pr.steps[pr.steps.length - 1].start;
+  const b = Math.floor(cur / bar + 1e-6);
+  if (dir < 0) {
+    const first = pr.steps.find((s) => s.start >= b * bar - 1e-6);
+    jumpTo(first && cur > first.start + 1e-6 ? b * bar : (b - 1) * bar);
+  } else {
+    const next = pr.steps.find((s) => s.start >= (b + 1) * bar - 1e-6);
+    if (next) jumpTo(next.start); else toast('That was the last bar.');
+  }
+}
+$('#btn-back').onclick = () => moveBars(-1);
+$('#btn-fwd').onclick = () => moveBars(1);
+document.addEventListener('keydown', (e) => {
+  if ($('#view-play').hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); moveBars(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); moveBars(1); }
+  else if (e.key === 'Home') { e.preventDefault(); jumpTo(0); }
+});
+
 $('#done-close').onclick = () => ($('#done-sheet').hidden = true);
 $('#done-again').onclick = () => { $('#done-sheet').hidden = true; P.practice.reset(0); markSteps(); if (P.listening) P.practice.start(performance.now()); };
 
 // editing
 $('#score').addEventListener('click', (e) => {
-  if (!$('#chk-edit').checked) return;
   const g = e.target.closest('.note'); if (!g) return;
+  if (!$('#chk-edit').checked) { jumpTo(parseFloat(g.dataset.start)); return; }
   const start = parseFloat(g.dataset.start);
   const hand = g.classList.contains('hand-R') ? 'R' : 'L';
   const n = P.arr.notes.find((x) => x.start === start && x.hand === hand);

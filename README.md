@@ -20,6 +20,14 @@ Known limits: YouTube audio can't be downloaded by the app (YouTube's terms and 
 
 Music glyphs: Bravura font outlines, SIL Open Font License 1.1.
 
+## Sheet music
+
+Use **Add sheet music** on the home screen.
+- **MusicXML (.musicxml, .mxl) and MIDI (.mid):** read directly in the app, on any device. MuseScore and most notation apps can save these.
+- **Photos and PDFs:** read by the Windows app (see below).
+
+In play-along you can use ⏮ ◀ ▶ (or the Home and arrow keys) to move by bar, or tap any note to start from there.
+
 ## Windows app
 
 For much better notes, the Windows version uses the Pop2Piano AI model on your PC. See [desktop/README.md](desktop/README.md).

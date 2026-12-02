@@ -65,6 +65,11 @@ button, input, select { font: inherit; color: inherit; }
 .song-item .go { color: var(--ink-2); font-size: 22px; }
 .empty { color: var(--ink-2); margin: 4px 0; font-size: 15px; }
 .lib-tools { margin-top: 14px; }
+.sheet-card { margin-top: 0; background: var(--surface); color: var(--ink); border: 1px solid var(--line); position: relative; }
+.sheet-card input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+#busy-bar { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
+.transport button { min-width: 40px; }
+.score.jump .note { cursor: pointer; }
 .desk-make { display: grid; gap: 6px; }
 .desk-make .btn { justify-self: start; }
 .install-hint { color: var(--ink-2); font-size: 14px; margin: 28px 0 24px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: var(--radius); }

@@ -800,7 +800,21 @@ function stopEverything() {
 }
 
 // ---------------- boot ----------------
-if ('serviceWorker' in navigator && location.protocol === 'https:' && window.self === window.top && !document.getElementById('kp-worker-src')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:' && window.self === window.top && !document.getElementById('kp-worker-src')) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // home-screen apps resume instead of reloading: look for a new version each time the app comes back
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // a new version took over: reload now, unless you're in the middle of playing
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    const busy = P.listening || P.playback || location.hash.startsWith('#/play/');
+    if (busy) { toast('KeyPath was updated. Go back to the song list to load the new version.', 6000); window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#/play/') && !reloading) { reloading = true; location.reload(); } }); return; }
+    reloading = true; location.reload();
+  });
+}
 applyMicAvailability();
 detectDesktop();
 try { prefetchPiano(); } catch { /* the synth still works */ }

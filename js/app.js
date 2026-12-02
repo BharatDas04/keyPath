@@ -3,7 +3,7 @@ import { arrange, chordName, QUAL } from './arrange.js';
 import { createScore, drawClefs, SCORE_HEIGHT, spell } from './score.js';
 import { Listener } from './listen.js';
 import { Practice } from './practice.js';
-import { audioCtx, playNote, decodeToMono, setAudioSession, soundingNotes } from './audio.js';
+import { audioCtx, playNote, decodeToMono, setAudioSession, soundingNotes, prefetchPiano } from './audio.js';
 import { SR, transcribe } from './transcribe.js';
 import { midiName } from './dsp.js';
 import { songFromSheetFile, SHEET_EXT, IMAGE_EXT } from './sheetimport.js';
@@ -803,6 +803,7 @@ function stopEverything() {
 if ('serviceWorker' in navigator && location.protocol === 'https:' && window.self === window.top && !document.getElementById('kp-worker-src')) navigator.serviceWorker.register('sw.js').catch(() => {});
 applyMicAvailability();
 detectDesktop();
+try { prefetchPiano(); } catch { /* the synth still works */ }
 route();
 
 // exposed for automated tests

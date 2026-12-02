@@ -1,5 +1,19 @@
 // Built-in practice pieces (public-domain melodies) and the saved-song library.
 import { parseChordName } from './arrange.js';
+import { WALTZ_F_MINOR } from './builtin-songs.js';
+
+// expand a compact built-in two-hand song (see builtin-songs.js)
+function builtin({ bpm, beatsPerBar, piano, chords: ch }, key, flats) {
+  const notes = piano.map(([r, start, dur, ...midi]) => ({ hand: r ? 'R' : 'L', midi, start, dur }));
+  const mel = [];
+  for (const n of notes) {
+    if (n.hand !== 'R') continue;
+    const top = Math.max(...n.midi), last = mel[mel.length - 1];
+    if (last && last.start === n.start) { if (top > last.midi) last.midi = top; continue; }
+    mel.push({ midi: top, start: n.start, dur: n.dur });
+  }
+  return { bpm, beatsPerBar, flats, key, melody: mel, chords: ch.map(([root, quality, start, dur]) => ({ root, quality, start, dur })), piano: notes };
+}
 
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 function parseNote(s) {
@@ -31,6 +45,11 @@ function chords(str) {
 }
 
 export const DEMOS = [
+  {
+    id: 'builtin-waltz-fm', demo: true, title: 'Waltz in F minor', artist: 'From your sheet music', source: 'sheet-musicxml',
+    settings: { difficulty: 'normal', hands: 'R', mode: 'wait', speed: 0.5, transpose: 0, names: true, lenient: true },
+    sheet: builtin(WALTZ_F_MINOR, { tonic: 5, mode: 'minor' }, true),
+  },
   {
     id: 'demo-scale', demo: true, title: 'Warm-up: C major scale', artist: 'Exercise',
     sheet: {

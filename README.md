@@ -39,3 +39,7 @@ When adding a song, the app first runs Spotify's [Basic Pitch](https://github.co
 On a synthetic test song with a singer, piano, bass, drums and reverb (`node test/realistic.mjs test`, then `node test/compare.mjs test/realistic`), melody accuracy went from 58% to 76%; chords stayed at 97%.
 
 Rebuild `vendor/basicpitch.js`: bundle `tools/basicpitch-entry.js` with esbuild, aliasing `@tensorflow/tfjs` to `tools/tfshim.js` (uses the global `tf` from `vendor/tf.min.js`, tfjs 3.21.0).
+
+## Credits
+
+- Piano sound: [Salamander Grand Piano](https://creativecommons.org/licenses/by/3.0/) by Alexander Holm (CC BY 3.0), MP3s from the Tone.js project. See `vendor/piano/LICENSE.txt`.
